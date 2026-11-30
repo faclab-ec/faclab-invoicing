@@ -128,6 +128,7 @@ import { createAuthorize, createRequireScope } from '#/shared/infra/http/auth';
 import { JwksKeyStore } from '#/shared/infra/http/jwks';
 import { publicApiEnabled } from '#/shared/infra/http/public-api';
 import { createRateLimit, PgRateLimiter, purgeRateLimits } from '#/shared/infra/http/rate-limit';
+import { CoreSessionCheck } from '#/shared/infra/http/session-check';
 import { createHttpServer } from '#/shared/infra/http-server';
 import { consumerOptions } from '#/shared/infra/kafka';
 import { PeriodicTask, runSamplers } from '#/shared/infra/periodic-task';
@@ -304,6 +305,12 @@ export function createContainer(config: AppConfig): Container {
       issuer: config.auth.issuer,
       audience: config.auth.audience,
       keys: new JwksKeyStore({ url: config.auth.jwksUrl }),
+      sessions: config.auth.sessionCheck.enabled
+        ? new CoreSessionCheck({
+            url: config.auth.sessionCheck.url,
+            ttlMs: config.auth.sessionCheck.cacheMs,
+          })
+        : undefined,
     };
     const authorize = createAuthorize(authConfig);
 

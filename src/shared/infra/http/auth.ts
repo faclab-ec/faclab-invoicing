@@ -4,12 +4,15 @@ import { FastifyRequest, preHandlerAsyncHookHandler } from 'fastify';
 import { AppError } from '#/shared/errors/app-error';
 
 import { KeyStore } from './jwks';
+import { SessionCheck, SessionRefusedError } from './session-check';
 
 // Access tokens are issued by faclab-core, signed with its Ed25519 key (EdDSA, S6.1) and
 // checked here with the public keys it publishes (`keys`): this service can't issue one.
 // The error codes match faclab-core's, so faclab-web reacts the same way (refresh on
-// TOKEN_EXPIRED, sign out on INVALID_TOKEN, etc.). Their `tid` is the company the request
-// acts for: every route reads and writes only its data.
+// TOKEN_EXPIRED, sign out on INVALID_TOKEN or SESSION_ENDED, etc.). Their `tid` is the company
+// the request acts for: every route reads and writes only its data. A person's token is also
+// checked against its session in faclab-core (`sessions`, S9.4); without a token: 401
+// AUTHENTICATION_REQUIRED, as in faclab-core.
 
 export interface AuthConfig {
   // faclab-core's JWT_ISSUER
@@ -17,6 +20,8 @@ export interface AuthConfig {
   // This service's name, which the token's `aud` must list
   audience: string;
   keys: KeyStore;
+  // faclab-core's sessions (S9.4); without it a token is good until it expires
+  sessions?: SessionCheck;
 }
 
 /** An integration client of faclab-core (S6.2): a system of the company, with scopes */
@@ -57,6 +62,9 @@ export class AuthError extends AppError {
 const invalidToken = (reason: string) =>
   new AuthError(401, 'INVALID_TOKEN', `invalid token: ${reason}`);
 
+const authenticationRequired = () =>
+  new AuthError(401, 'AUTHENTICATION_REQUIRED', 'authentication required');
+
 function decodeSegment(segment: string): Record<string, unknown> {
   try {
     const value: unknown = JSON.parse(Buffer.from(segment, 'base64url').toString('utf8'));
@@ -89,7 +97,7 @@ function integrationOf(payload: Record<string, unknown>): IntegrationClaims | nu
 
 export async function verifyAccessToken(
   token: string,
-  { issuer, audience, keys }: AuthConfig,
+  { issuer, audience, keys, sessions }: AuthConfig,
   now: number = Date.now(),
 ): Promise<AccessClaims> {
   const parts = token.split('.');
@@ -125,6 +133,25 @@ export async function verifyAccessToken(
   }
 
   const integration = integrationOf(payload);
+  // A person's session may have ended since the token was issued (an integration has none)
+  if (!integration && sessions) {
+    if (!Number.isInteger(payload.sid)) throw invalidToken('missing sid');
+    try {
+      await sessions.ensureOpen({
+        token,
+        tenantId: payload.tid.toLowerCase(),
+        sessionId: payload.sid as number,
+        expiresAt: payload.exp * 1000,
+      });
+    } catch (error) {
+      if (!(error instanceof SessionRefusedError)) throw error;
+      throw new AuthError(
+        401,
+        error.code,
+        error.code === 'SESSION_ENDED' ? 'the session ended; log in again' : 'invalid access token',
+      );
+    }
+  }
   // An integration never carries permissions: only the scopes of its client
   const permissions =
     !integration && Array.isArray(payload.perms)
@@ -156,7 +183,7 @@ export type Authorize = (permission: string) => preHandlerAsyncHookHandler;
 export function createAuthorize(config: AuthConfig): Authorize {
   return (permission) => async (request) => {
     const token = bearerToken(request);
-    if (!token) throw new AuthError(403, 'PERMISSION_DENIED', 'authentication required');
+    if (!token) throw authenticationRequired();
 
     const claims = await verifyAccessToken(token, config);
     // The internal API is faclab-web's contract: integrations use /api/v1 (S6.3)
@@ -193,7 +220,8 @@ export type RequireScope = (scope: string) => preHandlerAsyncHookHandler;
 export function createRequireScope(config: AuthConfig): RequireScope {
   return (scope) => async (request) => {
     const token = bearerToken(request);
-    if (!token) throw new AuthError(403, 'PERMISSION_DENIED', 'authentication required');
+    // The public catalog's code, as faclab-core's /api/v1 answers it
+    if (!token) throw new AuthError(401, 'INVALID_TOKEN', 'authentication required');
 
     const claims = await verifyAccessToken(token, config);
     if (!claims.integration) {
@@ -214,7 +242,8 @@ export function createRequireScope(config: AuthConfig): RequireScope {
 
 /** The integration client of a request of the public API */
 export function integrationOfRequest(request: FastifyRequest): IntegrationClaims {
-  const integration = request.auth?.integration;
+  if (!request.auth) throw authenticationRequired();
+  const integration = request.auth.integration;
   if (!integration) {
     throw new AuthError(403, 'PERMISSION_DENIED', 'this route takes integration credentials');
   }
@@ -223,6 +252,6 @@ export function integrationOfRequest(request: FastifyRequest): IntegrationClaims
 
 /** The company of the request; only on routes behind `authorize` */
 export function tenantOf(request: FastifyRequest): string {
-  if (!request.auth) throw new AuthError(403, 'PERMISSION_DENIED', 'authentication required');
+  if (!request.auth) throw authenticationRequired();
   return request.auth.tenantId;
 }

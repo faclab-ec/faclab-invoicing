@@ -74,21 +74,23 @@ describe('route guards', () => {
   });
 
   it.each([
-    ['no token', undefined, ['PERMISSION_DENIED']],
+    // 401: nobody identified themselves (S9.4)
+    // (the public API names it INVALID_TOKEN, as faclab-core's)
+    ['no token', undefined, ['401 AUTHENTICATION_REQUIRED', '401 INVALID_TOKEN']],
     [
       'a user without permissions',
       accessToken({ tid: TENANT_A, perms: [] }),
-      ['PERMISSION_DENIED'],
+      ['403 PERMISSION_DENIED'],
     ],
     [
       'an integration without the scope',
       integrationToken(TENANT_A, { scope: 'stock:read' }),
-      ['INTEGRATION_NOT_ALLOWED', 'INSUFFICIENT_SCOPE'],
+      ['403 INTEGRATION_NOT_ALLOWED', '403 INSUFFICIENT_SCOPE'],
     ],
   ])('refuses %s on every route', async (_, token, codes) => {
     const answers = await Promise.all(routes.map((route) => call(route, token)));
 
-    const allowed = codes.map((code) => `: 403 ${code}`);
+    const allowed = codes.map((code) => `: ${code}`);
     expect(answers.filter((answer) => !allowed.some((end) => answer.endsWith(end)))).toEqual([]);
     expect(handler).not.toHaveBeenCalled();
   });

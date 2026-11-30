@@ -65,7 +65,10 @@ const documentSchema = {
 } as const;
 
 const responses = {
-  401: { ...errorResponseSchema, description: '`INVALID_TOKEN` or `TOKEN_EXPIRED`.' },
+  401: {
+    ...errorResponseSchema,
+    description: '`INVALID_TOKEN` (also without a token) or `TOKEN_EXPIRED`.',
+  },
   403: {
     ...errorResponseSchema,
     description:

@@ -114,6 +114,14 @@ export interface AppConfig {
     issuer: string;
     // This service's name in the tokens' aud
     audience: string;
+    // A person's token is checked against its session in faclab-core (S9.4), so a logout or a
+    // removal stops it within `cacheMs` instead of when it expires; disabled: only its signature
+    sessionCheck: {
+      enabled: boolean;
+      // faclab-core's GET /api/auth/session
+      url: string;
+      cacheMs: number;
+    };
   };
   timezone: string;
   environment: AppEnvironment;
@@ -133,6 +141,9 @@ const ENV_VARS = [
   'JWT_JWKS_URL',
   'JWT_ISSUER',
   'JWT_AUDIENCE',
+  'SESSION_CHECK_ENABLED',
+  'SESSION_CHECK_CACHE_SECONDS',
+  'CORE_SESSION_URL',
   'CERTIFICATE_PASSWORD_KEY',
   'HTTP_PORT',
   'LOG_LEVEL',
@@ -180,6 +191,8 @@ const DEFAULTS: EnvDefaults = {
   HTTP_PORT: '3173',
   JWT_ISSUER: 'faclab-core',
   JWT_AUDIENCE: 'faclab-invoicing',
+  SESSION_CHECK_ENABLED: 'true',
+  SESSION_CHECK_CACHE_SECONDS: '5',
   SRI_TIMEOUT_MS: '30000',
   INVOICE_RETRY_INTERVAL_MS: '60000',
   INVOICE_WORKER_CONCURRENCY: '4',
@@ -286,6 +299,14 @@ function schemaFor(environment: AppEnvironment) {
       JWT_JWKS_URL: z.string().refine(isHttpUrl, 'must be an http:// or https:// URL'),
       JWT_ISSUER: z.string(),
       JWT_AUDIENCE: z.string().min(1),
+      // false only checks the token's signature: the rollback switch of S9.4
+      SESSION_CHECK_ENABLED: booleanFlag,
+      SESSION_CHECK_CACHE_SECONDS: z.coerce.number().int().min(0).max(60),
+      // Without it, /api/auth/session of the host that publishes JWT_JWKS_URL
+      CORE_SESSION_URL: z
+        .string()
+        .refine(isHttpUrl, 'must be an http:// or https:// URL')
+        .optional(),
       // Losing or changing it makes every stored certificate unreadable
       CERTIFICATE_PASSWORD_KEY: z
         .string()
@@ -523,6 +544,11 @@ export function parseConfig(env: Record<string, string | undefined>): AppConfig 
       jwksUrl: values.JWT_JWKS_URL,
       issuer: values.JWT_ISSUER,
       audience: values.JWT_AUDIENCE,
+      sessionCheck: {
+        enabled: values.SESSION_CHECK_ENABLED,
+        url: values.CORE_SESSION_URL ?? new URL('/api/auth/session', values.JWT_JWKS_URL).href,
+        cacheMs: values.SESSION_CHECK_CACHE_SECONDS * 1000,
+      },
     },
     timezone: 'America/Guayaquil',
     environment,

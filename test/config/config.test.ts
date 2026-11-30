@@ -63,6 +63,12 @@ describe('parseConfig in local', () => {
       jwksUrl: 'http://localhost:3000/.well-known/jwks.json',
       issuer: 'faclab-core',
       audience: 'faclab-invoicing',
+      // The person's session, asked to the same faclab-core (S9.4)
+      sessionCheck: {
+        enabled: true,
+        url: 'http://localhost:3000/api/auth/session',
+        cacheMs: 5_000,
+      },
     });
     // faclab-infra's object-storage
     expect(config.objectStorage).toMatchObject({
@@ -309,6 +315,11 @@ describe('parseConfig in production', () => {
       jwksUrl: JWT_JWKS_URL,
       issuer: 'faclab-core',
       audience: 'faclab-invoicing',
+      sessionCheck: {
+        enabled: true,
+        url: new URL('/api/auth/session', JWT_JWKS_URL).href,
+        cacheMs: 5_000,
+      },
     });
     expect(config.logger.level).toBe('info');
     expect(config.objectStorage).toEqual({
@@ -404,7 +415,31 @@ describe('parseConfig in production', () => {
     const config = parseConfig(production({ JWT_SECRET: randomBytes(32).toString('hex') }));
 
     expect(JSON.stringify(config.auth)).not.toMatch(/secret/i);
-    expect(Object.keys(config.auth).sort()).toEqual(['audience', 'issuer', 'jwksUrl']);
+    expect(Object.keys(config.auth).sort()).toEqual([
+      'audience',
+      'issuer',
+      'jwksUrl',
+      'sessionCheck',
+    ]);
+  });
+
+  it("takes the session check's switch, cache and URL (S9.4)", () => {
+    const config = parseConfig(
+      production({
+        SESSION_CHECK_ENABLED: 'false',
+        SESSION_CHECK_CACHE_SECONDS: '0',
+        CORE_SESSION_URL: 'http://core-api:8080/api/auth/session',
+      }),
+    );
+
+    expect(config.auth.sessionCheck).toEqual({
+      enabled: false,
+      url: 'http://core-api:8080/api/auth/session',
+      cacheMs: 0,
+    });
+    expect(errorOf(production({ SESSION_CHECK_CACHE_SECONDS: '61' }))).toContain(
+      'SESSION_CHECK_CACHE_SECONDS',
+    );
   });
 
   it('rejects * in CORS_ORIGINS', () => {

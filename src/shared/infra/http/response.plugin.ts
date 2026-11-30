@@ -11,7 +11,17 @@ function buildMeta(request: FastifyRequest): { requestId: string; timestamp: str
   };
 }
 
+// Responses of the API carry people's data and documents: no browser or proxy keeps them
+// (S9.4, ASVS 14.3.2). A route that sets its own Cache-Control (the logo) keeps it
+const NO_STORE_PREFIX = '/api/';
+
 async function responsePlugin(app: FastifyInstance): Promise<void> {
+  app.addHook('onSend', async (request, reply) => {
+    if (request.url.startsWith(NO_STORE_PREFIX) && !reply.hasHeader('cache-control')) {
+      reply.header('cache-control', 'no-store');
+    }
+  });
+
   app.decorateReply(
     'success',
     function (this: FastifyReply, data: unknown, extraMeta: Record<string, unknown> = {}) {
