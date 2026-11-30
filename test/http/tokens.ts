@@ -50,6 +50,8 @@ export function accessToken(
   const payload = segment({
     sub: '7',
     username: 'admin',
+    // Its session in faclab-core (S9.4)
+    sid: 3,
     perms: PERMISSIONS,
     typ: 'access',
     iss: AUTH.issuer,

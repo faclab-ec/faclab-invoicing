@@ -468,6 +468,9 @@ npm run migrate create <name> -- -j sql              # new SQL migration in migr
 | `CERTIFICATE_PASSWORD_KEY` | Fixed dev key | **Required** | 32 random bytes in base64 (`openssl rand -base64 32`); encrypts the certificate files and passwords. Losing or changing it makes stored certificates unreadable: upload them again |
 | `JWT_ISSUER` | `faclab-core` | Optional | faclab-core's `JWT_ISSUER` |
 | `JWT_AUDIENCE` | `faclab-invoicing` | Optional | This service's name, which an access token's `aud` must list (faclab-core's `JWT_SERVICE_AUDIENCES`) |
+| `SESSION_CHECK_ENABLED` | `true` | Optional | A person's token is checked against its session in faclab-core (S9.4); `false` checks only its signature (rollback switch) |
+| `SESSION_CHECK_CACHE_SECONDS` | `5` | Optional, 0 to 60 | How long the answer about a session is kept: a closed session stops working here within it |
+| `CORE_SESSION_URL` | `/api/auth/session` on the host of `JWT_JWKS_URL` | Optional, an http(s) URL | faclab-core's session check |
 | `HTTP_PORT` | `3173` | Optional | HTTP server port; the worker serves its `/health` on it (locally, give the worker another one: `HTTP_PORT=3174 npm run dev:worker`) |
 | `LOG_LEVEL` | `debug` | Optional (`info`) | pino level |
 | `SRI_TIMEOUT_MS` | `30000` | Optional | Timeout for each SRI SOAP call |
@@ -505,7 +508,7 @@ npm run migrate create <name> -- -j sql              # new SQL migration in migr
 
 ### Authentication
 
-Every `/api/*` route needs a faclab-core access token (`Authorization: Bearer ...`); `/health` and `/docs` are public. faclab-core signs them with its Ed25519 key (`EdDSA`) and this service verifies them with the public keys faclab-core publishes at `JWT_JWKS_URL`, by the token's `kid`: it holds no secret that could issue a token (S6.1). The key set is kept in memory and fetched again after 10 minutes, and right away (at most every 30 seconds) for a `kid` it doesn't know, so a key rotation in faclab-core needs nothing here; if faclab-core can't be reached the keys already read keep working, and without any the request gets 503 `AUTH_UNAVAILABLE`. Besides the signature, a token needs `JWT_ISSUER`, this service in its `aud` (`JWT_AUDIENCE`; refresh tokens don't have it) and `typ=access`; the token's `tid` is the company the request works on (a token without it gets 401 `TENANT_REQUIRED`, like in faclab-core), and the route's permission must be in its `perms` claim:
+Every `/api/*` route needs a faclab-core access token (`Authorization: Bearer ...`); `/health` and `/docs` are public. faclab-core signs them with its Ed25519 key (`EdDSA`) and this service verifies them with the public keys faclab-core publishes at `JWT_JWKS_URL`, by the token's `kid`: it holds no secret that could issue a token (S6.1). The key set is kept in memory and fetched again after 10 minutes, and right away (at most every 30 seconds) for a `kid` it doesn't know, so a key rotation in faclab-core needs nothing here; if faclab-core can't be reached the keys already read keep working, and without any the request gets 503 `AUTH_UNAVAILABLE`. Besides the signature, a token needs `JWT_ISSUER`, this service in its `aud` (`JWT_AUDIENCE`; refresh tokens don't have it) and `typ=access`; the token's `tid` is the company the request works on (a token without it gets 401 `TENANT_REQUIRED`, like in faclab-core), and the route's permission must be in its `perms` claim. A person's token is also worth what its session in faclab-core is (S9.4): this service asks faclab-core's `GET /api/auth/session` with the same token and keeps the answer `SESSION_CHECK_CACHE_SECONDS` (5) per session, so a logout, a removed user or a change of role, branches or password stops the token here within seconds (401 `SESSION_ENDED`); if faclab-core can't answer, the request gets 503 `AUTH_UNAVAILABLE` (fails closed). An integration client's token has no session and isn't asked about. Without a token: 401 `AUTHENTICATION_REQUIRED` (`INVALID_TOKEN` under `/api/v1`, as in faclab-core's public API). Every `/api/*` response carries `Cache-Control: no-store` unless the route sets its own (the logo):
 
 | Routes | Permission |
 |--------|------------|
@@ -513,7 +516,7 @@ Every `/api/*` route needs a faclab-core access token (`Authorization: Bearer ..
 | `GET /api/invoices` (and `/:id/authorized-xml`, `/:id/ride`, `/:id/emails`), `GET /api/invoicing/status` | `sale:read` |
 | `POST /api/invoices/retry`, `POST /api/invoices/:id/retry`, `POST /api/invoices/:id/email` | `sale:write` |
 
-Errors use faclab-core's codes so faclab-web handles them the same way: `TOKEN_EXPIRED` / `INVALID_TOKEN` / `TENANT_REQUIRED` (401), `PERMISSION_DENIED` / `PASSWORD_CHANGE_REQUIRED` (403), plus `AUTH_UNAVAILABLE` (503) while faclab-core's keys can't be read.
+Errors use faclab-core's codes so faclab-web handles them the same way: `AUTHENTICATION_REQUIRED` / `TOKEN_EXPIRED` / `INVALID_TOKEN` / `SESSION_ENDED` / `TENANT_REQUIRED` (401), `PERMISSION_DENIED` / `PASSWORD_CHANGE_REQUIRED` (403), plus `AUTH_UNAVAILABLE` (503) while faclab-core's keys or the token's session can't be read.
 
 ### SRI environment
 
