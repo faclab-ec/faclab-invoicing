@@ -30,9 +30,10 @@ FROM base AS production
 ENV NODE_ENV=production
 
 # The security fixes the base image doesn't have yet: the image scan fails on a HIGH or CRITICAL
-# with a fix (S9.3). npm is only for `npm run migrate` and the CLI; the service runs with node
+# with a fix (S9.3). Without npm: the service, the worker, the migrations and the CLI run with
+# node, and npm brings dependencies of its own (its tar) that the scan flags
 RUN apt-get update -y && apt-get upgrade -y && rm -rf /var/lib/apt/lists/* && \
-    npm install -g npm@11 && npm cache clean --force
+    rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 
 RUN groupadd --system --gid 10001 app && \
     useradd --system --uid 10001 --gid app --no-create-home --home-dir /app app
@@ -41,7 +42,7 @@ RUN groupadd --system --gid 10001 app && \
 COPY package.json ./
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
-# For `npm run migrate up`, run with the image before starting a new version
+# For the migrations (node-pg-migrate, see the README), run with the image before starting a new version
 COPY migrations ./migrations
 # The SRI's XSD: every invoice XML is validated against them before it is signed
 COPY resources ./resources

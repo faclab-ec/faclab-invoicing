@@ -6,4 +6,90 @@
 #   - id: CVE-2026-00000
 #     statement: Only reachable through X, which the service doesn't use
 #     expired_at: 2027-03-01
-vulnerabilities: []
+#
+# tar 7.5.24 (S-46 in SEGURIDAD.md): one statement and date for every advisory, through YAML anchors
+vulnerabilities:
+  - id: CVE-2026-140229
+    purls: &tar_purls
+      - pkg:npm/tar@7.5.24
+    statement: &tar_statement >-
+      node-tar before 8.0, fixed only in the 8.x line. It comes through
+      @confluentinc/kafka-javascript -> @mapbox/node-pre-gyp, whose every release (2.0.3, the
+      latest) requires tar ^7, and forcing tar 8 breaks the client's install ("extract needs input
+      or file"). It only runs when the image is built: npm ci extracts the prebuilt librdkafka
+      binary downloaded from the client's GitHub release. At runtime the client loads that binary
+      with bindings and nothing requires tar nor node-pre-gyp. Remove it once node-pre-gyp or the
+      client allow tar 8
+    expired_at: &tar_expiry 2027-01-06
+  - id: CVE-2026-140230
+    purls: *tar_purls
+    statement: *tar_statement
+    expired_at: *tar_expiry
+  - id: CVE-2026-140231
+    purls: *tar_purls
+    statement: *tar_statement
+    expired_at: *tar_expiry
+  - id: CVE-2026-140234
+    purls: *tar_purls
+    statement: *tar_statement
+    expired_at: *tar_expiry
+  - id: CVE-2026-140235
+    purls: *tar_purls
+    statement: *tar_statement
+    expired_at: *tar_expiry
+  - id: CVE-2026-140236
+    purls: *tar_purls
+    statement: *tar_statement
+    expired_at: *tar_expiry
+  - id: CVE-2026-140238
+    purls: *tar_purls
+    statement: *tar_statement
+    expired_at: *tar_expiry
+  - id: CVE-2026-140239
+    purls: *tar_purls
+    statement: *tar_statement
+    expired_at: *tar_expiry
+  - id: CVE-2026-140240
+    purls: *tar_purls
+    statement: *tar_statement
+    expired_at: *tar_expiry
+  - id: CVE-2026-140241
+    purls: *tar_purls
+    statement: *tar_statement
+    expired_at: *tar_expiry
+  - id: CVE-2026-140244
+    purls: *tar_purls
+    statement: *tar_statement
+    expired_at: *tar_expiry
+  - id: CVE-2026-140245
+    purls: *tar_purls
+    statement: *tar_statement
+    expired_at: *tar_expiry
+  - id: CVE-2026-140246
+    purls: *tar_purls
+    statement: *tar_statement
+    expired_at: *tar_expiry
+  - id: CVE-2026-140247
+    purls: *tar_purls
+    statement: *tar_statement
+    expired_at: *tar_expiry
+  - id: CVE-2026-140248
+    purls: *tar_purls
+    statement: *tar_statement
+    expired_at: *tar_expiry
+  - id: CVE-2026-140249
+    purls: *tar_purls
+    statement: *tar_statement
+    expired_at: *tar_expiry
+  - id: CVE-2026-140250
+    purls: *tar_purls
+    statement: *tar_statement
+    expired_at: *tar_expiry
+  - id: CVE-2026-140251
+    purls: *tar_purls
+    statement: *tar_statement
+    expired_at: *tar_expiry
+  - id: CVE-2026-140252
+    purls: *tar_purls
+    statement: *tar_statement
+    expired_at: *tar_expiry

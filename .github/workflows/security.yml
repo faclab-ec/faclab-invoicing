@@ -1,8 +1,8 @@
 name: Security
 
 # Known vulnerabilities in what runs in production (S9.3): the production dependencies of
-# package-lock.json and the production image (Debian packages, node_modules and the npm of the
-# base image). A HIGH or CRITICAL one with a fix fails the job; an accepted one goes in
+# package-lock.json and the production image (Debian packages and node_modules; the image has no
+# npm). A HIGH or CRITICAL one with a fix fails the job; an accepted one goes in
 # .trivyignore.yaml with its statement and an expired_at (faclab-core's
 # docs/architecture/SEGURIDAD.md). Every Monday too: advisories arrive without commits
 on:
