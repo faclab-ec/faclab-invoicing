@@ -15,7 +15,7 @@ export interface ClaimedInvoice {
 export interface WaitingInvoice {
   id: string;
   tenantId: string;
-  // The RUC the sale was made with (null in a v1 message)
+  // The RUC the sale was made with (null only in documents stored before S2.8)
   issuerRuc: string | null;
   issueCode: InvoiceIssueCode | null;
   nextAttemptAt: Date | null;

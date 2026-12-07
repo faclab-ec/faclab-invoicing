@@ -31,12 +31,6 @@ const main = async () => {
     { sriEnvironments: sriProductionAllowed ? ['test', 'production'] : ['test'] },
     'SRI environments',
   );
-  if (config.kafka.salesV1TenantId) {
-    logger.warn(
-      { tenantId: config.kafka.salesV1TenantId },
-      'sales.confirmed v1 is invoiced by the company in SALES_V1_TENANT_ID',
-    );
-  }
 
   const container = createContainer(config);
   const httpServer = await container.createHttpServer();

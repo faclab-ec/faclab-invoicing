@@ -21,17 +21,13 @@ import {
 } from '../helpers';
 import { loadExamples, loadSchema } from './contracts';
 
-const requested = loadExamples('credit_notes.requested', 2);
-const requestedV1 = loadExamples('credit_notes.requested', 1);
+const requested = loadExamples('credit_notes.requested');
 const results = loadExamples('credit_notes.results');
 const validateResult = new Ajv2020({ allErrors: true, strict: false }).compile(
   loadSchema('credit_notes.results'),
 );
 const validateRequested = new Ajv2020({ allErrors: true, strict: false }).compile(
-  loadSchema('credit_notes.requested', 2),
-);
-const validateRequestedV1 = new Ajv2020({ allErrors: true, strict: false }).compile(
-  loadSchema('credit_notes.requested', 1),
+  loadSchema('credit_notes.requested'),
 );
 
 const EXAMPLES_TENANT = '6f1c2d3e-4b5a-4c7d-8e9f-0a1b2c3d4e5f';
@@ -85,7 +81,7 @@ async function creditNoteOf(example: unknown) {
   return stored;
 }
 
-describe('credit_notes.requested v2 contract', () => {
+describe('credit_notes.requested v1 contract', () => {
   it('covers a refund, a cancelled sale, a branch without an address, a material and a fraction', () => {
     expect(Object.keys(requested).sort()).toEqual([
       'branch-without-address',
@@ -119,10 +115,24 @@ describe('credit_notes.requested v2 contract', () => {
     expect(stored.xml).toContain('<codigoAdicional>MART-16OZ</codigoAdicional>');
   });
 
-  it('keeps the SKU in a message from before S4.6, without the field', async () => {
+  it('keeps the SKU of a line whose code is null', async () => {
     const stored = await creditNoteOf(requested.refund);
 
     expect(stored.xml).toContain('<codigoAdicional>MART-16OZ</codigoAdicional>');
+  });
+
+  it('rejects a line without the code, or a message without its branch', () => {
+    const withoutCode = structuredClone(requested.refund) as {
+      payload: { items: Record<string, unknown>[] };
+    };
+    delete withoutCode.payload.items[0].construction_material_code;
+    const withoutBranch = structuredClone(requested.refund) as {
+      payload: Record<string, unknown>;
+    };
+    delete withoutBranch.payload.branch_id;
+
+    expect(CreditNoteRequestedMessageSchema.safeParse(withoutCode).success).toBe(false);
+    expect(CreditNoteRequestedMessageSchema.safeParse(withoutBranch).success).toBe(false);
   });
 
   it.each(Object.keys(requested))('%s matches the contract', (name) => {
@@ -157,26 +167,13 @@ describe('credit_notes.requested v2 contract', () => {
     expect(creditNote).not.toHaveProperty('issuer_ruc');
   });
 
-  it("rejects a version it doesn't know", () => {
+  it.each([2, undefined])("rejects schema_version %s, which it doesn't know", (version) => {
     const parsed = CreditNoteRequestedMessageSchema.safeParse({
       ...requested.refund,
-      schema_version: 3,
+      schema_version: version,
     });
 
     expect(parsed.success).toBe(false);
-  });
-});
-
-describe('credit_notes.requested v1 contract, accepted while its messages are around', () => {
-  it.each(Object.keys(requestedV1))('%s matches v1', (name) => {
-    expect(validateRequestedV1(requestedV1[name]) ? [] : validateRequestedV1.errors).toEqual([]);
-  });
-
-  it.each(Object.keys(requestedV1))('%s passes the zod schema and the XSD', async (name) => {
-    const stored = await creditNoteOf(requestedV1[name]);
-
-    expect(stored.status).toBe(InvoiceStatus.CREATED);
-    expect(stored.xml).toMatch(/<cantidad>\d+<\/cantidad>/);
   });
 });
 

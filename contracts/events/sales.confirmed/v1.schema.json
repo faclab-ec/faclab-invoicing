@@ -2,13 +2,14 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://faclab.ec/contracts/events/sales.confirmed/v1.schema.json",
   "title": "sales.confirmed v1",
-  "description": "Venta confirmada (admin o POS) que faclab-core publica para que faclab-invoicing emita la factura. Productor: src/invoicing/infra/event_handlers.py. Un reenvío manual (SaleInvoicingRequested) es el mismo mensaje con otro event_id.",
+  "description": "Venta confirmada (admin o POS) que faclab-core publica para que faclab-invoicing emita la factura, con la empresa que emite, su RUC, el establecimiento y el punto de emisión de la venta. Productor: src/invoicing/infra/event_handlers.py. Un reenvío manual (SaleInvoicingRequested) es el mismo mensaje con otro event_id. La clave del mensaje en Kafka y el header faclab-tenant-id llevan el mismo tenant_id.",
   "type": "object",
   "additionalProperties": false,
   "required": [
     "event_id",
     "event_type",
     "schema_version",
+    "tenant_id",
     "aggregate_id",
     "occurred_at",
     "payload"
@@ -21,7 +22,11 @@
     "event_type": { "const": "SaleConfirmed" },
     "schema_version": {
       "const": 1,
-      "description": "Versión de este esquema. Un mensaje sin este campo es anterior a v1 y se trata como v1."
+      "description": "Versión de este esquema."
+    },
+    "tenant_id": {
+      "$ref": "#/$defs/uuid",
+      "description": "Empresa (tenant) de faclab-core que emite la factura. faclab-invoicing usa su perfil fiscal, su certificado y sus secuenciales."
     },
     "aggregate_id": {
       "type": "integer",
@@ -33,7 +38,13 @@
       "additionalProperties": false,
       "required": [
         "sale_id",
+        "sale_number",
+        "branch_id",
         "source",
+        "issuer_ruc",
+        "establishment_code",
+        "establishment_address",
+        "emission_point_code",
         "subtotal",
         "total_discount",
         "total",
@@ -43,9 +54,35 @@
       ],
       "properties": {
         "sale_id": { "type": "integer" },
+        "sale_number": {
+          "$ref": "#/$defs/nullableText",
+          "description": "Número interno de la venta en su sucursal (V-001-000123). null en ventas sin número (anteriores a S2.6). No es el secuencial de la factura, que asigna faclab-invoicing."
+        },
+        "branch_id": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Id de la sucursal (establecimiento) en faclab-core, con el que la API pública filtra los comprobantes por sucursal."
+        },
         "source": {
-          "enum": ["admin", "pos"],
-          "description": "Origen de la venta."
+          "enum": ["admin", "pos", "api"],
+          "description": "Origen de la venta: el POS, la administración o la API pública (`api`, S6.3)."
+        },
+        "issuer_ruc": {
+          "type": "string",
+          "pattern": "^\\d{13}$",
+          "description": "RUC de la empresa. faclab-invoicing lo compara con el de su perfil fiscal y no emite si no coincide."
+        },
+        "establishment_code": {
+          "$ref": "#/$defs/sriCode",
+          "description": "Código de establecimiento SRI de la sucursal de la venta (estab)."
+        },
+        "establishment_address": {
+          "$ref": "#/$defs/nullableText",
+          "description": "Dirección de la sucursal (dirEstablecimiento). null si la sucursal no la tiene: la factura sale sin ese campo."
+        },
+        "emission_point_code": {
+          "$ref": "#/$defs/sriCode",
+          "description": "Código del punto de emisión de la venta (ptoEmi). El secuencial de la factura es por empresa, establecimiento y punto de emisión."
         },
         "subtotal": {
           "$ref": "#/$defs/decimal",
@@ -70,6 +107,7 @@
         },
         "payments": {
           "type": "array",
+          "description": "Formas de pago de la factura (`pagos`); sus montos suman `total`.",
           "items": { "$ref": "#/$defs/payment" }
         }
       }
@@ -90,8 +128,18 @@
       "description": "Monto o porcentaje como texto decimal (str de un Decimal de Python), con la escala que tenga el valor: \"0\", \"10.00\", \"3.330000\". Nunca un número JSON.",
       "pattern": "^-?\\d+(\\.\\d+)?$"
     },
+    "quantity": {
+      "type": "string",
+      "description": "Cantidad como texto decimal (str de un Decimal de Python) con hasta seis decimales, lo que admite `cantidad` en el XML 1.1.0 del SRI: \"2.000000\", \"2.500000\", \"3\". Cada unidad de medida de faclab-core limita sus decimales (0 a 6). Nunca un número JSON.",
+      "pattern": "^\\d+(\\.\\d{1,6})?$"
+    },
     "nullableText": {
       "type": ["string", "null"]
+    },
+    "sriCode": {
+      "type": "string",
+      "description": "Código SRI de tres dígitos, 001 a 999.",
+      "pattern": "^(00[1-9]|0[1-9]\\d|[1-9]\\d{2})$"
     },
     "customer": {
       "type": "object",
@@ -113,6 +161,7 @@
       "required": [
         "product_id",
         "sku",
+        "construction_material_code",
         "product_name",
         "quantity",
         "unit_price",
@@ -130,11 +179,35 @@
           "$ref": "#/$defs/nullableText",
           "description": "null si el producto no tiene SKU o ya no existe."
         },
+        "construction_material_code": {
+          "enum": [
+            "F010101",
+            "F010201",
+            "F010202",
+            "F010203",
+            "F010204",
+            "F010205",
+            "F010301",
+            "F010401",
+            "F010402",
+            "F010501",
+            "F010601",
+            "F010701",
+            "F010702",
+            "F010703",
+            "F010801",
+            "F010802",
+            "F010803",
+            "F010804",
+            null
+          ],
+          "description": "Subcategoría de material de construcción (Tabla 31 del Anexo 23 de la ficha técnica). null si el producto no es uno de esos materiales o ya no existe."
+        },
         "product_name": {
           "$ref": "#/$defs/nullableText",
-          "description": "null si el producto ya no existe."
+          "description": "Descripción de la línea: el nombre del producto y, si se vendió en una presentación distinta de su unidad (S5.2), esa presentación entre paréntesis: \"Tornillo 1/2 (Caja x100)\". quantity y unit_price son de esa presentación. null si el producto ya no existe."
         },
-        "quantity": { "type": "integer" },
+        "quantity": { "$ref": "#/$defs/quantity" },
         "unit_price": { "$ref": "#/$defs/decimal" },
         "discount": {
           "$ref": "#/$defs/decimal",
@@ -180,12 +253,23 @@
       "additionalProperties": false,
       "required": ["method", "amount"],
       "properties": {
-        "method": { "enum": ["CASH", "CREDIT_CARD", "DEBIT_CARD", "TRANSFER", "OTHER"] },
+        "method": {
+          "enum": ["CASH", "CREDIT_CARD", "DEBIT_CARD", "TRANSFER", "OTHER", "CREDIT"],
+          "description": "CREDIT (S5.5) es lo que el cliente queda debiendo: su cuenta por cobrar, con el plazo de `term_days`."
+        },
         "amount": {
           "$ref": "#/$defs/decimal",
-          "description": "Monto entregado; en efectivo puede superar el total."
+          "description": "Monto aplicado a la venta, sin el vuelto (S3.3): la suma de los pagos es igual a `total`."
+        },
+        "term_days": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Plazo en días de un pago CREDIT (las condiciones de pago del cliente): `plazo` y `unidadTiempo` de la factura. Solo en CREDIT (S5.5)."
         }
-      }
+      },
+      "if": { "properties": { "method": { "const": "CREDIT" } } },
+      "then": { "required": ["term_days"] },
+      "else": { "not": { "required": ["term_days"] } }
     }
   }
 }

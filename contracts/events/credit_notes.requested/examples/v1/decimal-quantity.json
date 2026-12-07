@@ -1,7 +1,7 @@
 {
   "event_id": "7c2e4f10-1a2b-4c3d-8e4f-5a6b7c8d9e05",
   "event_type": "CreditNoteRequested",
-  "schema_version": 2,
+  "schema_version": 1,
   "tenant_id": "6f1c2d3e-4b5a-4c7d-8e9f-0a1b2c3d4e5f",
   "aggregate_id": 32,
   "occurred_at": "2026-11-07T16:00:00Z",

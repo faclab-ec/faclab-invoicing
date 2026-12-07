@@ -263,7 +263,6 @@ export function createContainer(config: AppConfig): Container {
     // Only stores the sale: the worker invoices it
     const saleConfirmedHandler = new SaleConfirmedHandler(
       new ReceiveSaleCommand(invoiceRepository, withTrace ? captureTraceContext : undefined),
-      config.kafka.salesV1TenantId,
     );
     const creditNoteRequestedHandler = new CreditNoteRequestedHandler(
       new ReceiveCreditNoteCommand(invoiceRepository, withTrace ? captureTraceContext : undefined),

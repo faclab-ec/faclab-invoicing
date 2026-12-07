@@ -48,8 +48,6 @@ export interface AppConfig {
   kafka: {
     brokers: string[];
     groupId: string;
-    // Company that invoices sales.confirmed v1, which names none (development only)
-    salesV1TenantId: string | null;
   };
   database: {
     // PostgreSQL connection string of the faclab_invoicing database
@@ -157,7 +155,6 @@ const ENV_VARS = [
   'RUN_BACKGROUND',
   'WORKER_METRICS_INTERVAL_MS',
   'SERVICE_VERSION',
-  'SALES_V1_TENANT_ID',
   'OBJECT_STORAGE_ENDPOINT',
   'OBJECT_STORAGE_REGION',
   'OBJECT_STORAGE_BUCKET',
@@ -329,12 +326,6 @@ function schemaFor(environment: AppEnvironment) {
       // At least the metrics' export interval (30 s): sampling more often adds queries, not data
       WORKER_METRICS_INTERVAL_MS: positiveInt.min(30_000),
       SERVICE_VERSION: z.string(),
-      // sales.confirmed v1 names no company: only a development setup invoices it, with this one
-      SALES_V1_TENANT_ID: z
-        .string()
-        .uuid()
-        .optional()
-        .refine((value) => !production || value === undefined, "can't be set in production"),
       // Empty: AWS S3 itself
       OBJECT_STORAGE_ENDPOINT: z
         .string()
@@ -494,7 +485,6 @@ export function parseConfig(env: Record<string, string | undefined>): AppConfig 
     kafka: {
       brokers: values.KAFKA_BROKERS,
       groupId: 'faclab-invoicing',
-      salesV1TenantId: values.SALES_V1_TENANT_ID?.toLowerCase() ?? null,
     },
     database: {
       url: values.DATABASE_URL,

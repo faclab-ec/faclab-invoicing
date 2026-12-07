@@ -8,19 +8,20 @@ import { IvaCode } from './sri-catalogs';
 export const ONBOARDING_SALE_SOURCE = 'onboarding';
 
 /**
- * Who issues the invoice of a sale and from where, as `sales.confirmed` v2 says: the company
+ * Who issues the invoice of a sale and from where, as `sales.confirmed` says: the company
  * (faclab-core tenant), its RUC and the establishment and emission point of the sale.
  */
 export interface IssuingPoint {
   tenantId: string;
-  // The RUC of the company in faclab-core; null in a v1 message, which doesn't say
+  // The RUC of the company in faclab-core; null only in documents stored from messages before
+  // S2.8, which didn't say it
   issuerRuc: string | null;
   establishment: string;
   emissionPoint: string;
   // dirEstablecimiento; null when the branch has no address
   establishmentAddress: string | null;
-  // The branch's id in faclab-core (S6.3): the public API filters by it. Absent in messages from
-  // before it, and in documents stored before it
+  // The branch's id in faclab-core (S6.3): the public API filters by it. Every message carries it;
+  // documents stored before S6.3 don't
   branchId?: number | null;
 }
 
@@ -49,7 +50,7 @@ export interface SaleData {
     sku: string | null;
     construction_material_code?: string | null;
     product_name: string | null;
-    // A number up to sales.confirmed v2, decimal text since v3: stored invoices keep either
+    // Decimal text in every message; invoices stored before S5.1 keep a number
     quantity: number | string;
     unit_price: string;
     discount: string;
