@@ -89,7 +89,7 @@ Each transition is an isolated Command. The consumer only stores the sale as a `
 
 The consumer retries a failing message (3 times, with backoff) and then keeps it in the `dead_letters` table (S4.3; before, the `dlq` topic, which nothing read): consumer group, topic, partition and offset, key, headers, the message as it arrived, its company (`faclab-tenant-id`, when it is a valid id), the error, `error_type` (`NON_RETRYABLE` for malformed messages, `MAX_RETRIES_EXHAUSTED`) and the attempts. Only then is the offset committed; if the message can't be kept either (the database is down), the offset isn't committed and the message comes back once the database does. A message delivered again after a failed commit is kept once (`uq_dead_letters_message`). The pending ones are counted by topic in `faclab.dead_letters.pending` (S7.2; before, the counter `dlq.message.count`).
 
-Processing one again is a platform task, across companies, with the CLI (`npm run cli`, on the compiled code; in the image, `docker run --rm ... faclab-invoicing npm run cli -- ...`):
+Processing one again is a platform task, across companies, with the CLI (`npm run cli`, on the compiled code; in the image, which has no npm, `docker run --rm ... faclab-invoicing node dist/cli.js ...`):
 
 ```bash
 npm run cli -- dead-letters [--limit N]                        # pending ones, oldest first
@@ -438,7 +438,7 @@ npm run migrate down                                 # roll back the last one
 npm run migrate create <name> -- -j sql              # new SQL migration in migrations/
 ```
 
-`npm run migrate` reads `DATABASE_URL` from the environment or `.env` (the service's local default doesn't apply to it). The production image includes `migrations/`: `docker run --rm -e DATABASE_URL=... faclab-invoicing npm run migrate up`.
+`npm run migrate` reads `DATABASE_URL` from the environment or `.env` (the service's local default doesn't apply to it). The production image includes `migrations/` but not npm: `docker run --rm -e DATABASE_URL=... faclab-invoicing node node_modules/node-pg-migrate/bin/node-pg-migrate.js -m migrations up`.
 
 ---
 
@@ -721,8 +721,9 @@ Each company sets up its issuer with a token of its own (`tid`) and the `user:ma
 - `node:22-bookworm-slim`, the same Node and glibc as CI, so the prebuilt librdkafka binary of `@confluentinc/kafka-javascript` matches the runtime.
 - Stages `build` (`npm ci` and `npm run build`), `deps` (production dependencies only) and `production`.
 - Runs as `app` (uid 10001), with the code owned by root.
+- Without npm (removed from the base image): the service, the worker, the migrations and the CLI run with `node`, and the image scan doesn't flag npm's own dependencies.
 - `NODE_ENV=production`, port `3173`, and a `HEALTHCHECK` on `/health` with Node's `fetch`.
-- Starts the API with `node -r ./dist/instrumentation.js dist/server.js`. It doesn't migrate the database: run `npm run migrate up` with the same image first.
+- Starts the API with `node -r ./dist/instrumentation.js dist/server.js`. It doesn't migrate the database: run the migrations with the same image first (below).
 - The worker is the same image with another command, `node -r ./dist/instrumentation.js dist/worker.js`, and the API with `RUN_BACKGROUND=false`. The `HEALTHCHECK` serves both: the worker answers `/health` on its `HTTP_PORT`. Give the worker a stop grace period longer than `SRI_TIMEOUT_MS` (Docker's default is 10 s), so the invoices in progress finish; if it is killed anyway, they are taken again once their lease runs out. The production stack declares it (S8.1).
 - `SERVICE_VERSION` comes from the build: `--build-arg SERVICE_VERSION=$(git rev-parse --short HEAD)` (CI passes the commit SHA); without it the image reports `dev`.
 
@@ -734,7 +735,8 @@ To run it against faclab-infra (Kafka and `invoicing-db` on `faclab_network`), r
 docker build --target production -t faclab-invoicing .
 
 DATABASE_URL=postgres://faclab_invoicing:faclab_invoicing@invoicing-db:5432/faclab_invoicing
-docker run --rm --network faclab_network -e DATABASE_URL=$DATABASE_URL faclab-invoicing npm run migrate up
+docker run --rm --network faclab_network -e DATABASE_URL=$DATABASE_URL faclab-invoicing \
+  node node_modules/node-pg-migrate/bin/node-pg-migrate.js -m migrations up
 
 docker run --rm --network faclab_network -p 3173:3173 \
   -e KAFKA_BROKERS=kafka:9092 \
