@@ -75,8 +75,8 @@ import { SriClients } from '#/modules/invoice/infra/adapters/sri-clients';
 import { SriValidationAdapter } from '#/modules/invoice/infra/adapters/sri-validation.adapter';
 import { XsdInvoiceSchemaValidator } from '#/modules/invoice/infra/adapters/xsd-validator.adapter';
 import {
-  CreditNoteRequestedV2Message,
-  SaleConfirmedV3Message,
+  CreditNoteRequestedMessage,
+  SaleConfirmedMessage,
 } from '#/modules/invoice/infra/messaging/schemas';
 import {
   fromInvoiceRow,
@@ -166,13 +166,13 @@ export function invoiceSteps(
 
 /** A `credit_notes.requested` message of the invoice of `makeSale`, unless it says otherwise */
 export function makeCreditNoteMessage(
-  overrides: Partial<CreditNoteRequestedV2Message['payload']> = {},
+  overrides: Partial<CreditNoteRequestedMessage['payload']> = {},
   eventId = '4f1d2c3b-5a6e-4d7c-8b9a-0c1d2e3f4a5b',
-): CreditNoteRequestedV2Message {
+): CreditNoteRequestedMessage {
   return {
     event_id: eventId,
     event_type: 'CreditNoteRequested',
-    schema_version: 2,
+    schema_version: 1,
     tenant_id: TENANT_A,
     aggregate_id: overrides.credit_note_id ?? 31,
     occurred_at: REQUESTED_AT,
@@ -182,6 +182,7 @@ export function makeCreditNoteMessage(
       invoice_id: 'inv-1',
       refund_id: 45,
       refund_number: 'D-001-000045',
+      branch_id: 1,
       issuer_ruc: RUC_A,
       establishment_code: '001',
       establishment_address: 'Av. Amazonas N34-120, Quito',
@@ -194,6 +195,7 @@ export function makeCreditNoteMessage(
         {
           product_id: 7,
           sku: 'SKU-7',
+          construction_material_code: null,
           product_name: 'Producto',
           quantity: '1.000000',
           unit_price: '10.000000',
@@ -750,24 +752,29 @@ export function makePoint(overrides: Partial<IssuingPoint> = {}): IssuingPoint {
   };
 }
 
-/** The sales.confirmed v3 message of a sale made at `point` */
+/** The sales.confirmed message of a sale made at `point` */
 export function makeSaleMessage(
   eventId: string,
   sale: SaleData = makeSale(),
   point: IssuingPoint = makePoint(),
-): SaleConfirmedV3Message {
+): SaleConfirmedMessage {
   return {
     event_id: eventId,
     event_type: 'SaleConfirmed',
-    schema_version: 3,
+    schema_version: 1,
     tenant_id: point.tenantId,
     aggregate_id: sale.sale_id,
     occurred_at: REQUESTED_AT,
     payload: {
       ...sale,
-      // Decimal text, as faclab-core sends it since v3
-      items: sale.items.map((item) => ({ ...item, quantity: String(item.quantity) })),
+      // Decimal text, as faclab-core sends it
+      items: sale.items.map((item) => ({
+        ...item,
+        construction_material_code: item.construction_material_code ?? null,
+        quantity: String(item.quantity),
+      })),
       sale_number: null,
+      branch_id: point.branchId ?? 1,
       issuer_ruc: point.issuerRuc ?? RUC_A,
       establishment_code: point.establishment,
       establishment_address: point.establishmentAddress,

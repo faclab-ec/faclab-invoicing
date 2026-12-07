@@ -112,7 +112,7 @@ describe('Dead letters of the consumer', () => {
   it('keeps a message no retry can fix right away', async () => {
     const store = new InMemoryDeadLetterStore();
     const { kafka, consumer } = consumerWith(store, async () => {
-      throw new NonRetryableError('no issuer for a v1 message');
+      throw new NonRetryableError('the RUC of the message is not the issuer one');
     });
     await consumer.start();
 

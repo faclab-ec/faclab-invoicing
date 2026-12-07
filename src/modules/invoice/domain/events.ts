@@ -29,8 +29,7 @@ export interface InvoiceRejected extends BaseResultEvent {
 
 /**
  * What faclab-core learns from an invoice, on the `invoices` topic: the SRI's answer. The steps in
- * between go through the queue in the database, not through Kafka (S4.2); v1 still lists their
- * event types, which nothing publishes anymore.
+ * between go through the queue in the database, not through Kafka (S4.2).
  */
 export type InvoiceResultEvent = InvoiceAuthorized | InvoiceRejected;
 

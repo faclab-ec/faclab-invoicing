@@ -6,7 +6,7 @@ export interface CreditNoteItem {
   sku: string | null;
   construction_material_code?: string | null;
   product_name: string | null;
-  // A number in credit_notes.requested v1, decimal text since v2: stored notes keep either
+  // Decimal text in every message; notes stored before S5.1 keep a number
   quantity: number | string;
   unit_price: string;
   // The sale's: the rate is the one of the date of the invoice it modifies (ficha técnica 2.34)

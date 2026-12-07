@@ -20,7 +20,7 @@ export function toReceivedCreditNote(message: CreditNoteRequestedMessage): Recei
       establishment: establishment_code,
       emissionPoint: emission_point_code,
       establishmentAddress: establishment_address,
-      branchId: branch_id ?? null,
+      branchId: branch_id,
     },
     creditNote,
   };

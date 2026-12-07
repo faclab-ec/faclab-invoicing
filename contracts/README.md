@@ -11,22 +11,19 @@ contracts/
 └── events/
     ├── sales.confirmed/
     │   ├── v1.schema.json
-    │   ├── v2.schema.json
-    │   ├── v3.schema.json
     │   └── examples/
-    │       ├── v1/      full-customer, customer-without-contact, final-consumer, product-without-sku
-    │       ├── v2/      los mismos más branch-without-address y construction-material
-    │       └── v3/      los de v2 más decimal-quantity
+    │       └── v1/      full-customer, customer-without-contact, final-consumer, product-without-sku,
+    │                    branch-without-address, construction-material, decimal-quantity,
+    │                    credit-sale, api-sale
     ├── invoices/
     │   ├── v1.schema.json
     │   └── examples/
-    │       └── v1/      invoice-received, invoice-authorized, invoice-rejected
+    │       └── v1/      invoice-authorized, invoice-rejected
     ├── credit_notes.requested/
     │   ├── v1.schema.json
-    │   ├── v2.schema.json
     │   └── examples/
-    │       ├── v1/      refund, cancelled-sale, branch-without-address, construction-material
-    │       └── v2/      los mismos más decimal-quantity
+    │       └── v1/      refund, cancelled-sale, branch-without-address, construction-material,
+    │                    decimal-quantity
     └── credit_notes.results/
         ├── v1.schema.json
         └── examples/
@@ -35,9 +32,9 @@ contracts/
 
 | Topic | Productor | Consumidores | Versión vigente |
 |---|---|---|---|
-| `sales.confirmed` | faclab-core (`src/invoicing/infra/event_handlers.py`, vía outbox) | faclab-invoicing | 3 (acepta también 2, y 1 solo en desarrollo) |
+| `sales.confirmed` | faclab-core (`src/invoicing/infra/event_handlers.py`, vía outbox) | faclab-invoicing | 1 |
 | `invoices` | faclab-invoicing (resultado de cada `Invoice`, desde su worker) | faclab-core (`src/invoicing/infra/invoice_messages.py`) | 1 |
-| `credit_notes.requested` | faclab-core (`src/invoicing/infra/event_handlers.py`, vía outbox) | faclab-invoicing | 2 (acepta también 1) |
+| `credit_notes.requested` | faclab-core (`src/invoicing/infra/event_handlers.py`, vía outbox) | faclab-invoicing | 1 |
 | `credit_notes.results` | faclab-invoicing (resultado de cada nota, desde su worker) | faclab-core (`src/invoicing/infra/credit_note_messages.py`) | 1 |
 
 **Clave y headers.** Todo mensaje lleva el header `faclab-tenant-id` con la empresa y usa esa misma
@@ -54,10 +51,9 @@ conocen.
 - **Montos y porcentajes**: texto decimal, nunca número JSON. Es el `str()` de un `Decimal` de
   Python y conserva su escala: `"0"`, `"10.00"`, `"3.330000"`, `"5.99400000"`. Se leen con un
   parser decimal; los campos `invoice_*` ya vienen en centavos.
-- **Cantidades** (desde `sales.confirmed` v3 y `credit_notes.requested` v2, S5.1): texto decimal con
-  hasta seis decimales, lo que admite `cantidad` en el XML 1.1.0 del SRI: `"2.000000"`,
-  `"2.500000"`. Cada unidad de medida del core limita sus decimales (0 a 6). En las versiones
-  anteriores eran enteros JSON.
+- **Cantidades**: texto decimal con hasta seis decimales, lo que admite `cantidad` en el XML 1.1.0
+  del SRI: `"2.000000"`, `"2.500000"`. Cada unidad de medida del core limita sus decimales (0 a 6).
+  Nunca un número JSON.
 - **Fechas**: ISO 8601 en UTC con sufijo `Z`. `sales.confirmed` puede traer microsegundos
   (`2026-10-15T15:04:05.123456Z`); `invoices` trae milisegundos (`Date.toISOString()`).
 - **Ids**: los de faclab-core son enteros (`sale_id`, `product_id`); en `invoices`, `saleId` va
@@ -66,10 +62,9 @@ conocen.
   `999`. `construction_material_code` es un código de la Tabla 31 del Anexo 23 de la ficha técnica
   (`F010401`, cemento).
 - **Nulos**: solo los campos marcados como nulables aceptan `null`; ningún campo se omite, salvo
-  `construction_material_code`, que falta en los mensajes anteriores a S4.6 (el core siempre lo envía
-  desde entonces).
+  `term_days` fuera de un pago `CREDIT` y `reason` en `InvoiceAuthorized`, que no van.
 
-## `sales.confirmed` v3
+## `sales.confirmed` v1
 
 Venta confirmada en el POS (o una anterior reenviada desde el admin). Un reenvío manual
 (`POST /api/admin/sales/{id}/request-invoice`) es el mismo mensaje con otro `event_id`. Dice quién
@@ -81,13 +76,14 @@ publica: el core responde `SALE_WITHOUT_EMISSION_POINT`.
 |---|---|---|---|
 | `event_id` | UUID | no | Nuevo en cada reenvío; faclab-invoicing deduplica por él |
 | `event_type` | `"SaleConfirmed"` | no | También en los reenvíos |
-| `schema_version` | `3` | no | Ver [Versiones](#versiones-y-compatibilidad) |
+| `schema_version` | `1` | no | Ver [Versiones](#versiones-y-compatibilidad) |
 | `tenant_id` | UUID | no | Empresa que emite; igual al header `faclab-tenant-id` y a la clave del mensaje |
 | `aggregate_id` | entero | no | Id de la venta |
 | `occurred_at` | fecha UTC | no | Momento del evento |
 | `payload.sale_id` | entero | no | |
 | `payload.sale_number` | texto | **sí** | Número de la venta en su sucursal (`V-001-000123`); `null` en ventas sin número. No es el secuencial de la factura |
-| `payload.source` | `admin` \| `pos` | no | `admin` solo en reenvíos de ventas sin turno |
+| `payload.branch_id` | entero | no | Id de la sucursal en faclab-core; con él `/api/v1/invoices` filtra por sucursal |
+| `payload.source` | `admin` \| `pos` \| `api` | no | `api`: venta de un cliente de integración (`POST /api/v1/sales`); `admin` solo en reenvíos de ventas sin turno |
 | `payload.issuer_ruc` | 13 dígitos | no | RUC de la empresa; faclab-invoicing no emite si no coincide con su perfil fiscal |
 | `payload.establishment_code` | código SRI | no | Establecimiento de la sucursal de la venta (`estab`) |
 | `payload.establishment_address` | texto | **sí** | Dirección de la sucursal (`dirEstablecimiento`); `null` si no la tiene y la factura sale sin ese campo |
@@ -115,7 +111,7 @@ publica: el core responde `SALE_WITHOUT_EMISSION_POINT`.
 |---|---|---|---|
 | `product_id` | entero | no | |
 | `sku` | texto | **sí** | `null` si el producto no tiene SKU o ya no existe |
-| `construction_material_code` | código de la Tabla 31 | **sí** | Subcategoría del material de construcción (Anexo 23 de la ficha técnica, Res. NAC-DGERCGC24-00000013); va en `codigoAuxiliar` en lugar del SKU. `null` si el producto no es uno de esos materiales o ya no existe. Opcional: falta en los mensajes anteriores a S4.6 |
+| `construction_material_code` | código de la Tabla 31 | **sí** | Subcategoría del material de construcción (Anexo 23 de la ficha técnica, Res. NAC-DGERCGC24-00000013); va en `codigoAuxiliar` en lugar del SKU. `null` si el producto no es uno de esos materiales o ya no existe |
 | `product_name` | texto | **sí** | `null` si el producto ya no existe |
 | `quantity` | cantidad | no | Texto decimal con hasta seis decimales (`"2.500000"`), ver [Formatos comunes](#formatos-comunes) |
 | `unit_price` | decimal | no | Precio unitario sin IVA, a precisión completa |
@@ -134,44 +130,30 @@ publica: el core responde `SALE_WITHOUT_EMISSION_POINT`.
 (entero, días de plazo de sus condiciones de pago), que solo va en ese método. faclab-invoicing lo
 escribe con `formaPago` 20, `plazo` y `unidadTiempo` `dias`.
 
-### `sales.confirmed` v2
-
-Es v3 con `quantity` como entero JSON. faclab-invoicing la sigue aceptando mientras haya mensajes
-suyos en el outbox o en el topic.
-
-### `sales.confirmed` v1
-
-Es v2 sin `tenant_id` ni los campos `sale_number`, `issuer_ruc`, `establishment_code`,
-`establishment_address` y `emission_point_code`. faclab-invoicing la acepta solo en desarrollo y
-con un emisor por defecto (`SALES_V1_TENANT_ID`), con establecimiento y punto de emisión `001`. En
-producción va a la cola de mensajes fallidos.
-
 ## `invoices` v1
 
 El resultado de una factura en faclab-invoicing: `InvoiceAuthorized` (la venta pasa a `INVOICED` y
-su factura a `AUTHORIZED`) o `InvoiceRejected` (la factura pasa a `REJECTED`, con el motivo).
-Hasta S4.2 faclab-invoicing publicaba aquí cada transición y las consumía como su máquina de
-estados; desde S4.2 avanza las facturas con una cola en su base y solo publica estos dos tipos. v1
-sigue admitiendo los otros cuatro (`InvoiceReceived`, `InvoiceCreated`, `InvoiceSigned`,
-`InvoiceSent`), que el core ignora y nadie publica ya. Un mismo resultado puede llegar más de una
-vez (la publicación se reintenta si Kafka falla): el core lo aplica una sola vez.
+su factura a `AUTHORIZED`) o `InvoiceRejected` (la factura pasa a `REJECTED`, con el motivo). Los
+pasos intermedios de la factura no pasan por Kafka: faclab-invoicing los avanza con una cola en su
+base y publica solo el resultado, desde su worker. Un mismo resultado puede llegar más de una vez
+(la publicación se reintenta si Kafka falla): el core lo aplica una sola vez.
 
 | Campo | Tipo | Nulo | Notas |
 |---|---|---|---|
 | `schema_version` | `1` | no | |
-| `type` | `InvoiceReceived` \| `InvoiceCreated` \| `InvoiceSigned` \| `InvoiceSent` \| `InvoiceAuthorized` \| `InvoiceRejected` | no | Corresponde a `status` |
+| `type` | `InvoiceAuthorized` \| `InvoiceRejected` | no | Corresponde a `status` |
 | `invoiceId` | UUID | no | UUID v5 del `event_id` de `sales.confirmed` |
 | `saleId` | texto con dígitos | no | `sale_id` de faclab-core |
-| `status` | `pending` \| `created` \| `signed` \| `sent` \| `authorized` \| `rejected` | no | |
+| `status` | `authorized` \| `rejected` | no | `authorized` con `InvoiceAuthorized`, `rejected` con `InvoiceRejected` |
 | `occurredAt` | fecha UTC | no | |
-| `reason` | texto | **sí** | Solo en `InvoiceRejected`: los mensajes del SRI unidos con `' >> '` (`null` si no trajo ninguno). Opcional: falta en los mensajes anteriores a S3.4. El core lo muestra en la venta (`invoiceRejectionReason`) |
+| `reason` | texto | **sí** | Siempre en `InvoiceRejected` y nunca en `InvoiceAuthorized`: los mensajes del SRI unidos con `' >> '` (`null` si no trajo ninguno). El core lo muestra en la venta (`invoiceRejectionReason`) |
 
 Este mensaje no usa todavía el envelope completo de ADR-0006 (`event_id`, `event_type`,
 `payload`); adoptarlo es un cambio incompatible y llegará como v2. La empresa no va en el cuerpo
 (el esquema es cerrado) sino en el header `faclab-tenant-id`, con el que el core abre el contexto;
 un mensaje sin él se descarta.
 
-## `credit_notes.requested` v2
+## `credit_notes.requested` v1
 
 faclab-core pide una nota de crédito (codDoc 04) por una devolución de una venta facturada o por la
 factura autorizada de una venta anulada. Usa el envelope completo de ADR-0006. Dice qué se acredita y
@@ -183,7 +165,7 @@ documento (`invoice_id`), que es la fuente correcta. Volver a pedirla
 |---|---|---|---|
 | `event_id` | UUID | no | Nuevo cada vez que se vuelve a pedir; faclab-invoicing deduplica por él |
 | `event_type` | `"CreditNoteRequested"` | no | |
-| `schema_version` | `2` | no | v1 es la misma con `quantity` entera; faclab-invoicing acepta las dos |
+| `schema_version` | `1` | no | |
 | `tenant_id` | UUID | no | Empresa que emite; igual al header `faclab-tenant-id` y a la clave del mensaje |
 | `aggregate_id` | entero | no | Id de la nota en faclab-core |
 | `occurred_at` | fecha UTC | no | Cuándo se pidió. Con `INVOICE_EMISSION_DATE=sale` es su fecha de emisión |
@@ -192,6 +174,7 @@ documento (`invoice_id`), que es la fuente correcta. Volver a pedirla
 | `payload.invoice_id` | UUID | no | La factura autorizada que modifica (`invoiceId` de `invoices`) |
 | `payload.refund_id` | entero | **sí** | `null`: acredita la factura de una venta anulada |
 | `payload.refund_number` | texto | **sí** | Número interno de la devolución (`D-001-000045`). No es el secuencial de la nota |
+| `payload.branch_id` | entero | no | Id de la sucursal de la venta en faclab-core |
 | `payload.issuer_ruc` | 13 dígitos | no | faclab-invoicing no emite si no coincide con su perfil fiscal |
 | `payload.establishment_code` | código SRI | no | `estab` |
 | `payload.establishment_address` | texto | **sí** | `dirEstablecimiento` |
@@ -203,9 +186,8 @@ documento (`invoice_id`), que es la fuente correcta. Volver a pedirla
 | `payload.items` | lista (≥ 1) | no | |
 
 `items[]`: `product_id`, `sku`, `construction_material_code` y `product_name` (nulables, como en
-`sales.confirmed`; el código va en `codigoAdicional` en lugar del SKU y es opcional), `quantity`
-(cantidad mayor que cero),
-`unit_price`, `tax_code` (el de la venta: la tarifa es la de la fecha del documento de sustento, ficha
+`sales.confirmed`; el código va en `codigoAdicional` en lugar del SKU), `quantity` (cantidad mayor
+que cero), `unit_price`, `tax_code` (el de la venta: la tarifa es la de la fecha del documento de sustento, ficha
 2.34) e `invoice_discount`, `invoice_base` e `invoice_tax`, en centavos.
 
 ## `credit_notes.results` v1
@@ -234,19 +216,23 @@ como facturada. Un resultado puede repetirse: el core lo aplica una sola vez.
 ## Pruebas de contrato
 
 - **faclab-core** (`tests/contract/`, paso `Contract tests` del CI):
-  - el esquema es válido y cada ejemplo lo cumple (los de versiones anteriores cumplen la suya mientras facturación la acepte);
-  - los mensajes que arma `build_sale_confirmed_message` y guarda `OutboxWriter` cumplen v3 con cliente completo, sin contacto, consumidor final, cliente o productos borrados, reenvío, venta sin número, sucursal sin dirección y cantidades decimales;
-  - un cambio incompatible (quitar o renombrar un campo, un monto o una cantidad como número, una cantidad con siete decimales, un campo sin documentar) rompe la validación;
-  - `handle_invoice_message` procesa cada ejemplo de `invoices` (el rechazo, con su `reason`), y
-    `reason` es opcional.
+  - el esquema es válido y cada ejemplo lo cumple;
+  - los mensajes que arma `build_sale_confirmed_message` y guarda `OutboxWriter` cumplen v1 con
+    cliente completo, sin contacto, consumidor final, cliente o productos borrados, reenvío, venta
+    sin número, sucursal sin dirección y cantidades decimales;
+  - un cambio incompatible (otra versión o ninguna, quitar o renombrar un campo, omitir
+    `construction_material_code` o `branch_id`, un monto o una cantidad como número, una cantidad con
+    siete decimales, un campo sin documentar) rompe la validación;
+  - `handle_invoice_message` procesa cada ejemplo de `invoices` (el rechazo, con su `reason`) y
+    descarta un mensaje sin `schema_version`;
   - `tests/integration/postgres/test_invoicing.py` valida además el outbox de ventas POS reales;
-  - los mensajes de `credit_notes.requested` que arma y guarda el outbox cumplen v2
+  - los mensajes de `credit_notes.requested` que arma y guarda el outbox cumplen v1
     (`test_credit_notes.py`), y `handle_credit_note_message` aplica cada ejemplo de
     `credit_notes.results`.
 - **faclab-invoicing** (`test/contract/`, pasos `Contract copy matches faclab-core` y `Contract tests`):
-  - cada ejemplo de `sales.confirmed` (v1, v2 y v3) pasa por su zod y produce el XML de la factura;
-    desde v2, el XML usa el establecimiento, la dirección y el punto de emisión del mensaje, y con v3
-    la `cantidad` decimal pasa el XSD;
+  - cada ejemplo de `sales.confirmed` pasa por su zod y produce el XML de la factura, con el
+    establecimiento, la dirección y el punto de emisión del mensaje y la `cantidad` decimal contra
+    el XSD;
   - los mensajes que publica en `invoices` (solo `InvoiceAuthorized` e `InvoiceRejected`) cumplen
     `invoices/v1.schema.json`, y el rechazo lleva los mensajes del SRI en `reason`;
   - cada ejemplo de `credit_notes.requested` pasa por su zod y produce el XML de la nota contra el
@@ -281,11 +267,13 @@ sincronizar con el commit de `master` antes de integrar el PR de invoicing.
     cambiar su significado.
 - **Orden**: el productor publica una versión nueva solo cuando todos sus consumidores aceptan la
   anterior y la nueva. Cada PR que toque un contrato dice en qué orden se despliega.
-- **Mensajes sin `schema_version`** (anteriores a v1, todavía en el outbox o en el topic): se tratan
-  como v1.
-- **Versión desconocida**: faclab-invoicing la rechaza al validar y el mensaje queda en su tabla de
-  mensajes fallidos (`dead_letters`, S4.3); faclab-core la registra (`invoice_message_unsupported_version`) y la
-  descarta.
+- **Hasta el piloto** ([ADR-0006](../docs/architecture/ADR/0006-contratos-de-eventos-versionados.md),
+  excepción de S5.5): un cambio incompatible se hace sobre la versión vigente, sin `schema_version`
+  + 1, y core e invoicing se despliegan juntos. Por eso todos los mensajes están en v1.
+- **`schema_version` es obligatorio**: un mensaje sin él o con una versión desconocida no se
+  procesa. faclab-invoicing lo rechaza al validar y queda en su tabla de mensajes fallidos
+  (`dead_letters`); faclab-core lo registra (`invoice_message_unsupported_version`,
+  `credit_note_message_unsupported_version`) y lo descarta.
 
 ### Cambiar un contrato
 

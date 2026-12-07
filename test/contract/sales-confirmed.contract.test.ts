@@ -3,9 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { toReceivedSale } from '#/modules/invoice/app/handlers/sale-confirmed.handler';
 import { Invoice } from '#/modules/invoice/domain/invoice';
-import { InvoiceInvalidError } from '#/modules/invoice/domain/issue';
 import { SaleConfirmedMessageSchema } from '#/modules/invoice/infra/messaging/schemas';
-import { NonRetryableError } from '#/shared/errors/non-retryable.error';
 
 import {
   InMemoryInvoiceRepository,
@@ -13,15 +11,12 @@ import {
   makeConfig,
   prepareCommand,
   readinessStub,
-  TENANT_A,
 } from '../helpers';
 import { loadExamples } from './contracts';
 
 // What faclab-core publishes, as the examples of its contract show it
-const v1 = loadExamples('sales.confirmed', 1);
-const v2 = loadExamples('sales.confirmed', 2);
-const v3 = loadExamples('sales.confirmed', 3);
-// The company of the v2 and v3 examples and its RUC: its issuer invoices them
+const examples = loadExamples('sales.confirmed');
+// The company of the examples and its RUC: its issuer invoices them
 const EXAMPLES_TENANT = '6f1c2d3e-4b5a-4c7d-8e9f-0a1b2c3d4e5f';
 const EXAMPLES_RUC = '1799999990001';
 
@@ -29,13 +24,11 @@ type XmlDocument = ReturnType<DOMParser['parseFromString']>;
 
 async function invoiceOf(example: unknown): Promise<Invoice> {
   const message = SaleConfirmedMessageSchema.parse(example);
-  // v1 names no company: a development setup invoices it with its default issuer
-  const { point, sale, requestedAt } = toReceivedSale(message, TENANT_A);
+  const { point, sale, requestedAt } = toReceivedSale(message);
   const repo = new InMemoryInvoiceRepository();
   const invoice = Invoice.receive('inv-1', point, sale, new Date(), requestedAt);
   await repo.createInvoice(invoice);
   const ready = readinessStub({
-    [TENANT_A]: { config: makeConfig(), certificate: makeCertificate() },
     [EXAMPLES_TENANT]: {
       config: makeConfig({ tenantId: EXAMPLES_TENANT, taxId: EXAMPLES_RUC }),
       certificate: makeCertificate({ tenantId: EXAMPLES_TENANT, taxIds: [EXAMPLES_RUC] }),
@@ -45,18 +38,6 @@ async function invoiceOf(example: unknown): Promise<Invoice> {
   // With the real XSD: every example has to build an invoice the SRI's schema accepts
   await prepareCommand(ready, repo).execute(invoice);
   return invoice;
-}
-
-type Example = { payload: { total: string; payments: { amount: string }[] } };
-
-/**
- * v1 examples are from before S3.3: their cash payment is what the customer handed over, more than
- * the total, and such an invoice is not issued
- */
-function paymentsAddUp(example: unknown): boolean {
-  const { total, payments } = (example as Example).payload;
-  const cents = (amount: string) => Math.round(Number(amount) * 100);
-  return payments.reduce((sum, p) => sum + cents(p.amount), 0) === cents(total);
 }
 
 async function invoiceXml(example: unknown): Promise<XmlDocument> {
@@ -75,13 +56,12 @@ function emptyElements(doc: XmlDocument): string[] {
     .map((node) => node.nodeName);
 }
 
-describe.each([
-  ['v1', v1],
-  ['v2', v2],
-  ['v3', v3],
-])('sales.confirmed %s contract', (_version, examples) => {
-  const buildable = Object.keys(examples).filter((name) => paymentsAddUp(examples[name]));
+const itemsOf = (example: Record<string, unknown>) =>
+  (example.payload as { items: Record<string, unknown>[] }).items;
 
+const payloadOf = (example: Record<string, unknown>) => example.payload as Record<string, unknown>;
+
+describe('sales.confirmed contract', () => {
   it('has the edge cases faclab-core must be able to send', () => {
     expect(Object.keys(examples)).toEqual(
       expect.arrayContaining([
@@ -89,11 +69,16 @@ describe.each([
         'customer-without-contact',
         'final-consumer',
         'product-without-sku',
+        'branch-without-address',
+        'construction-material',
+        'decimal-quantity',
+        'credit-sale',
+        'api-sale',
       ]),
     );
   });
 
-  it.each(buildable)('%s is accepted and builds a complete invoice', async (name) => {
+  it.each(Object.keys(examples))('%s is accepted and builds a complete invoice', async (name) => {
     const doc = await invoiceXml(examples[name]);
 
     expect(emptyElements(doc)).toEqual([]);
@@ -107,8 +92,7 @@ describe.each([
     ]) {
       expect(texts(doc, tag)).toHaveLength(1);
     }
-    const lines = (examples[name].payload as { items: unknown[] }).items.length;
-    expect(texts(doc, 'descripcion')).toHaveLength(lines);
+    expect(texts(doc, 'descripcion')).toHaveLength(itemsOf(examples[name]).length);
   });
 
   it('puts the contact data the customer has in infoAdicional', async () => {
@@ -129,17 +113,14 @@ describe.each([
     expect(doc.getElementsByTagName('infoAdicional')).toHaveLength(0);
   });
 
-  it.runIf(buildable.includes('final-consumer'))(
-    'invoices a final consumer with the values the SRI requires',
-    async () => {
-      const doc = await invoiceXml(examples['final-consumer']);
+  it('invoices a final consumer with the values the SRI requires', async () => {
+    const doc = await invoiceXml(examples['final-consumer']);
 
-      expect(texts(doc, 'tipoIdentificacionComprador')).toEqual(['07']);
-      expect(texts(doc, 'identificacionComprador')).toEqual(['9999999999999']);
-      expect(texts(doc, 'razonSocialComprador')).toEqual(['CONSUMIDOR FINAL']);
-      expect(doc.getElementsByTagName('infoAdicional')).toHaveLength(0);
-    },
-  );
+    expect(texts(doc, 'tipoIdentificacionComprador')).toEqual(['07']);
+    expect(texts(doc, 'identificacionComprador')).toEqual(['9999999999999']);
+    expect(texts(doc, 'razonSocialComprador')).toEqual(['CONSUMIDOR FINAL']);
+    expect(doc.getElementsByTagName('infoAdicional')).toHaveLength(0);
+  });
 
   it('leaves out codigoAuxiliar without a SKU and names a product that no longer exists', async () => {
     const doc = await invoiceXml(examples['product-without-sku']);
@@ -150,61 +131,11 @@ describe.each([
   });
 });
 
-const itemsOf = (example: Record<string, unknown>) =>
-  (example.payload as { items: Record<string, unknown>[] }).items;
-
-describe('sales.confirmed v2: construction materials', () => {
-  it('writes the code of a material in codigoAuxiliar and the SKU of the rest', async () => {
-    const doc = await invoiceXml(v2['construction-material']);
-
-    expect(texts(doc, 'codigoAuxiliar')).toEqual(['F010401', 'MART-16OZ']);
-    expect(texts(doc, 'codigoPrincipal')).toEqual(['104', '101']);
-  });
-
-  it('invoices a message from before S4.6, without the field, with its SKU', async () => {
-    expect(itemsOf(v2['customer-without-contact'])[0]).not.toHaveProperty(
-      'construction_material_code',
-    );
-
-    const doc = await invoiceXml(v2['customer-without-contact']);
-
-    expect(texts(doc, 'codigoAuxiliar')).toEqual(['CEM-GU-50']);
-  });
-
-  it('copies a code it does not know: the SRI may add one before faclab-core is here', async () => {
-    const example = structuredClone(v2['construction-material']);
-    itemsOf(example)[0].construction_material_code = 'F010999';
-
-    const doc = await invoiceXml(example);
-
-    expect(texts(doc, 'codigoAuxiliar')).toEqual(['F010999', 'MART-16OZ']);
-  });
-});
-
-describe('sales.confirmed v1 from before S3.3', () => {
-  it('has an example whose cash payment is more than the total, and refuses to number it', async () => {
-    const overpaid = Object.keys(v1).filter((name) => !paymentsAddUp(v1[name]));
-    expect(overpaid).toEqual(['final-consumer']);
-
-    await expect(invoiceOf(v1['final-consumer'])).rejects.toMatchObject({
-      constructor: InvoiceInvalidError,
-      code: 'INVOICE_DATA_INVALID',
-    });
-  });
-});
-
-describe.each([
-  ['v2', v2],
-  ['v3', v3],
-])('sales.confirmed %s: who issues and from where', (_version, examples) => {
-  it('has a branch without an address among its examples', () => {
-    expect(Object.keys(examples)).toContain('branch-without-address');
-  });
-
+describe('sales.confirmed: who issues and from where', () => {
   it.each(Object.keys(examples))(
     '%s is invoiced by its company, at the establishment and emission point of the message',
     async (name) => {
-      const payload = examples[name].payload as Record<string, string | null>;
+      const payload = payloadOf(examples[name]) as Record<string, string | null>;
       const invoice = await invoiceOf(examples[name]);
       const doc = new DOMParser().parseFromString(invoice.requireXml(), 'text/xml');
 
@@ -224,16 +155,49 @@ describe.each([
     },
   );
 
-  it('is not read as v1 without its company', () => {
+  it('rejects a message without its company', () => {
     const { tenant_id: _, ...withoutTenant } = examples['full-customer'];
 
     expect(SaleConfirmedMessageSchema.safeParse(withoutTenant).success).toBe(false);
   });
 });
 
-describe('sales.confirmed v3: decimal quantities', () => {
+describe('sales.confirmed: construction materials', () => {
+  it('writes the code of a material in codigoAuxiliar and the SKU of the rest', async () => {
+    const doc = await invoiceXml(examples['construction-material']);
+
+    expect(texts(doc, 'codigoAuxiliar')).toEqual(['F010401', 'MART-16OZ']);
+    expect(texts(doc, 'codigoPrincipal')).toEqual(['104', '101']);
+  });
+
+  it('writes the SKU of a line whose code is null', async () => {
+    expect(itemsOf(examples['customer-without-contact'])[0].construction_material_code).toBeNull();
+
+    const doc = await invoiceXml(examples['customer-without-contact']);
+
+    expect(texts(doc, 'codigoAuxiliar')).toEqual(['CEM-GU-50']);
+  });
+
+  it('copies a code it does not know: the SRI may add one before faclab-core is here', async () => {
+    const example = structuredClone(examples['construction-material']);
+    itemsOf(example)[0].construction_material_code = 'F010999';
+
+    const doc = await invoiceXml(example);
+
+    expect(texts(doc, 'codigoAuxiliar')).toEqual(['F010999', 'MART-16OZ']);
+  });
+
+  it('rejects a line without the field', () => {
+    const example = structuredClone(examples['full-customer']);
+    delete itemsOf(example)[0].construction_material_code;
+
+    expect(SaleConfirmedMessageSchema.safeParse(example).success).toBe(false);
+  });
+});
+
+describe('sales.confirmed: decimal quantities', () => {
   it('writes 2.5 m of cable and 1.25 kg of nails as decimal text the XSD takes', async () => {
-    const doc = await invoiceXml(v3['decimal-quantity']);
+    const doc = await invoiceXml(examples['decimal-quantity']);
 
     expect(texts(doc, 'cantidad')).toEqual(['2.5', '1.25']);
     expect(texts(doc, 'precioUnitario')).toEqual(['0.85', '3.4']);
@@ -242,30 +206,30 @@ describe('sales.confirmed v3: decimal quantities', () => {
     expect(texts(doc, 'importeTotal')).toEqual(['7.34']);
   });
 
-  it('writes a whole quantity without decimals, as before', async () => {
-    const doc = await invoiceXml(v3['full-customer']);
+  it('writes a whole quantity without decimals', async () => {
+    const doc = await invoiceXml(examples['full-customer']);
 
     expect(texts(doc, 'cantidad')).toEqual(['2', '3', '1']);
   });
 
   it('rejects a quantity sent as a JSON number', () => {
-    const example = structuredClone(v3['decimal-quantity']);
+    const example = structuredClone(examples['decimal-quantity']);
     itemsOf(example)[0].quantity = 2.5;
 
     expect(SaleConfirmedMessageSchema.safeParse(example).success).toBe(false);
   });
 
   it('rejects more decimals than the SRI takes', () => {
-    const example = structuredClone(v3['decimal-quantity']);
+    const example = structuredClone(examples['decimal-quantity']);
     itemsOf(example)[0].quantity = '2.5000001';
 
     expect(SaleConfirmedMessageSchema.safeParse(example).success).toBe(false);
   });
 });
 
-describe('sales.confirmed v3: sales on credit', () => {
+describe('sales.confirmed: sales on credit', () => {
   it('writes what the customer owes as formaPago 20 with its plazo in days', async () => {
-    const doc = await invoiceXml(v3['credit-sale']);
+    const doc = await invoiceXml(examples['credit-sale']);
 
     expect(texts(doc, 'formaPago')).toEqual(['01', '20']);
     expect(texts(doc, 'total').slice(-2)).toEqual(['6.79', '20.00']);
@@ -274,22 +238,22 @@ describe('sales.confirmed v3: sales on credit', () => {
   });
 
   it('writes no plazo for the payments that are not on credit', async () => {
-    const doc = await invoiceXml(v3['full-customer']);
+    const doc = await invoiceXml(examples['full-customer']);
 
     expect(texts(doc, 'plazo')).toEqual([]);
   });
 
   it('rejects terms sent as text', () => {
-    const example = structuredClone(v3['credit-sale']);
+    const example = structuredClone(examples['credit-sale']);
     (example.payload as { payments: Record<string, unknown>[] }).payments[1].term_days = '30';
 
     expect(SaleConfirmedMessageSchema.safeParse(example).success).toBe(false);
   });
 });
 
-describe('sales.confirmed v3: the public API (S6.3)', () => {
+describe('sales.confirmed: the public API (S6.3)', () => {
   it("keeps the sale's branch in faclab-core, apart from the sale", () => {
-    const received = toReceivedSale(SaleConfirmedMessageSchema.parse(v3['api-sale']), null);
+    const received = toReceivedSale(SaleConfirmedMessageSchema.parse(examples['api-sale']));
 
     expect(received.point.branchId).toBe(2);
     expect(received.sale).not.toHaveProperty('branch_id');
@@ -297,48 +261,39 @@ describe('sales.confirmed v3: the public API (S6.3)', () => {
     expect(received.sale.source).toBe('api');
   });
 
-  it('reads a message from before it, without the branch', () => {
-    const { branch_id: _, ...payload } = v3['full-customer'].payload as Record<string, unknown>;
-    const received = toReceivedSale(
-      SaleConfirmedMessageSchema.parse({ ...v3['full-customer'], payload }),
-      null,
-    );
+  it.each([
+    ['without the branch', undefined],
+    ['with a null branch', null],
+  ])('rejects a message %s', (_case, branchId) => {
+    const example = structuredClone(examples['full-customer']);
+    payloadOf(example).branch_id = branchId;
 
-    expect(received.point.branchId).toBeNull();
+    expect(SaleConfirmedMessageSchema.safeParse(example).success).toBe(false);
   });
 });
 
 describe('sales.confirmed versions', () => {
-  it('reads a message from before v1 as v1', () => {
-    const { schema_version: _, ...legacy } = v1['full-customer'];
+  it('rejects a message without schema_version, so it is kept as a dead letter', () => {
+    const { schema_version: _, ...withoutVersion } = examples['full-customer'];
 
-    expect(SaleConfirmedMessageSchema.safeParse(legacy).success).toBe(true);
+    expect(SaleConfirmedMessageSchema.safeParse(withoutVersion).success).toBe(false);
   });
 
-  it('rejects a version it does not know, so the message is kept as a dead letter', () => {
+  it.each([2, 3])('rejects schema_version %s, which it does not know', (version) => {
     const result = SaleConfirmedMessageSchema.safeParse({
-      ...v3['full-customer'],
-      schema_version: 4,
+      ...examples['full-customer'],
+      schema_version: version,
     });
 
     expect(result.success).toBe(false);
   });
 
-  it('keeps v1 as a dead letter where there is no default issuer (production)', () => {
-    const message = SaleConfirmedMessageSchema.parse(v1['full-customer']);
-
-    expect(() => toReceivedSale(message, null)).toThrow(NonRetryableError);
-  });
-
-  it('invoices v1 with the default issuer at 001-001, without checking the RUC', () => {
-    const message = SaleConfirmedMessageSchema.parse(v1['full-customer']);
-
-    expect(toReceivedSale(message, TENANT_A).point).toEqual({
-      tenantId: TENANT_A,
-      issuerRuc: null,
-      establishment: '001',
-      emissionPoint: '001',
-      establishmentAddress: null,
+  it('rejects a time without its UTC suffix', () => {
+    const result = SaleConfirmedMessageSchema.safeParse({
+      ...examples['full-customer'],
+      occurred_at: '2026-10-15T15:04:05.123456',
     });
+
+    expect(result.success).toBe(false);
   });
 });

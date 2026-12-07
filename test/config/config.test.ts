@@ -48,7 +48,6 @@ describe('parseConfig in local', () => {
       'celcer.sri.gob.ec',
     );
     expect(config.kafka.brokers).toEqual(['localhost:29092']);
-    expect(config.kafka.salesV1TenantId).toBeNull();
     expect(config.database).toEqual({
       url: 'postgres://faclab_invoicing:faclab_invoicing@localhost:5434/faclab_invoicing',
     });
@@ -204,15 +203,6 @@ describe('parseConfig in local', () => {
       'localhost:29092',
     ]);
   });
-
-  it('takes the default issuer of sales.confirmed v1', () => {
-    const tenantId = '2B3C4D5E-6F70-4A8B-9C0D-1E2F3A4B5C6D';
-
-    expect(parseConfig({ SALES_V1_TENANT_ID: tenantId }).kafka.salesV1TenantId).toBe(
-      tenantId.toLowerCase(),
-    );
-    expect(errorOf({ SALES_V1_TENANT_ID: 'default' })).toContain('SALES_V1_TENANT_ID');
-  });
 });
 
 describe('parseConfig: the delivery of invoices by email', () => {
@@ -362,12 +352,6 @@ describe('parseConfig in production', () => {
 
     expect(message).toContain("SRI_TEST_RECEPTION_WSDL can't be set in production");
     expect(message).toContain("SRI_TEST_AUTHORIZATION_WSDL can't be set in production");
-  });
-
-  it('refuses a default issuer for sales.confirmed v1', () => {
-    expect(
-      errorOf(production({ SALES_V1_TENANT_ID: '2b3c4d5e-6f70-4a8b-9c0d-1e2f3a4b5c6d' })),
-    ).toContain("SALES_V1_TENANT_ID can't be set in production");
   });
 
   it('has no default for anything that depends on where it runs', () => {

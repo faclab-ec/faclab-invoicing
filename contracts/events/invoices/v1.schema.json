@@ -2,25 +2,18 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://faclab.ec/contracts/events/invoices/v1.schema.json",
   "title": "invoices v1",
-  "description": "Transición de estado de una factura que faclab-invoicing publica en el topic invoices. Productor: faclab-invoicing (Invoice.addStatusHistory y toInvoiceMessage). Consumidores: faclab-invoicing (su máquina de estados) y faclab-core (src/invoicing/infra/invoice_messages.py, que solo actúa con InvoiceAuthorized e InvoiceRejected).",
+  "description": "Resultado de una factura que faclab-invoicing publica en el topic invoices, desde su worker: autorizada o rechazada por el SRI. Productor: faclab-invoicing (toInvoiceMessage). Consumidor: faclab-core (src/invoicing/infra/invoice_messages.py). La empresa va en el header faclab-tenant-id y en la clave del mensaje, no en el cuerpo.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema_version", "type", "invoiceId", "saleId", "status", "occurredAt"],
   "properties": {
     "schema_version": {
       "const": 1,
-      "description": "Versión de este esquema. Un mensaje sin este campo es anterior a v1 y se trata como v1."
+      "description": "Versión de este esquema."
     },
     "type": {
-      "enum": [
-        "InvoiceReceived",
-        "InvoiceCreated",
-        "InvoiceSigned",
-        "InvoiceSent",
-        "InvoiceAuthorized",
-        "InvoiceRejected"
-      ],
-      "description": "Evento de la transición; corresponde uno a uno con status (InvoiceReceived = pending)."
+      "enum": ["InvoiceAuthorized", "InvoiceRejected"],
+      "description": "El resultado; corresponde uno a uno con status."
     },
     "invoiceId": {
       "type": "string",
@@ -33,7 +26,7 @@
       "pattern": "^[0-9]+$"
     },
     "status": {
-      "enum": ["pending", "created", "signed", "sent", "authorized", "rejected"]
+      "enum": ["authorized", "rejected"]
     },
     "occurredAt": {
       "type": "string",
@@ -42,7 +35,16 @@
     },
     "reason": {
       "type": ["string", "null"],
-      "description": "Solo en InvoiceRejected: los mensajes del SRI, unidos con ' >> '; null si no trajo ninguno. Opcional: falta en los mensajes anteriores a S3.4."
+      "description": "Solo en InvoiceRejected, y siempre en él: los mensajes del SRI, unidos con ' >> '; null si no trajo ninguno."
     }
+  },
+  "if": { "properties": { "type": { "const": "InvoiceRejected" } } },
+  "then": {
+    "required": ["reason"],
+    "properties": { "status": { "const": "rejected" } }
+  },
+  "else": {
+    "not": { "required": ["reason"] },
+    "properties": { "status": { "const": "authorized" } }
   }
 }
