@@ -93,3 +93,12 @@ vulnerabilities:
     purls: *tar_purls
     statement: *tar_statement
     expired_at: *tar_expiry
+  # 2026-12-12: two more in the same async extract (deep linkpath, quadratic getDirs)
+  - id: CVE-2026-140118
+    purls: *tar_purls
+    statement: *tar_statement
+    expired_at: *tar_expiry
+  - id: CVE-2026-140119
+    purls: *tar_purls
+    statement: *tar_statement
+    expired_at: *tar_expiry
