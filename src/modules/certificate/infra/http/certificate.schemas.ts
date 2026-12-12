@@ -60,7 +60,7 @@ export const uploadCertificateSchema = {
   tags: ['Certificates'],
   summary: 'Upload a .p12 digital signature certificate',
   description:
-    "Accepts a PKCS#12 (.p12) file and its password for the caller's company. The company fiscal profile must be saved first: the certificate has to name the issuer's RUC (or, for a natural person, its cédula). The service stores the metadata with the file and its password, both encrypted. The returned `id` should be saved as the `signingCertId` field in the company configuration (PUT /api/company-config) so the service uses this certificate to sign invoices.",
+    "Accepts a PKCS#12 (.p12) file and its password for the caller's company. The company fiscal profile must be saved first: the certificate has to name the issuer's RUC (or, for a natural person, its cédula). The service stores the metadata with the file and its password, both encrypted. When the company has no certificate in force (none selected, or the selected one expired) the new one becomes its `signingCertId` right away and `selected` is true; otherwise the company keeps signing with the one it has until the profile selects the new one (PUT /api/company-config).",
   multipartBody: {
     type: 'object',
     required: ['file', 'password'],
@@ -79,12 +79,23 @@ export const uploadCertificateSchema = {
   },
   response: {
     201: {
-      ...successSchema(certificateObjectSchema),
+      ...successSchema({
+        type: 'object',
+        properties: {
+          ...certificateResponseProperties,
+          selected: {
+            type: 'boolean',
+            description:
+              'Whether the company signs with it from now on: it had no certificate in force.',
+          },
+        },
+      }),
       description: 'Certificate uploaded and parsed successfully.',
     },
     400: {
       ...errorResponseSchema,
-      description: 'Missing file, wrong file extension, or invalid request.',
+      description:
+        'No file (`CERTIFICATE_FILE_REQUIRED`), a file that is not a .p12 (`CERTIFICATE_FILE_TYPE_INVALID`) or one larger than 64 KB (`CERTIFICATE_FILE_TOO_LARGE`).',
     },
     409: {
       ...errorResponseSchema,
@@ -93,7 +104,7 @@ export const uploadCertificateSchema = {
     422: {
       ...errorResponseSchema,
       description:
-        'File could not be parsed (wrong password or corrupted .p12), it expired, it names no RUC or cédula (`CERTIFICATE_RUC_UNKNOWN`) or it belongs to another RUC (`CERTIFICATE_RUC_MISMATCH`).',
+        'The password does not open the file (`CERTIFICATE_PASSWORD_INVALID`), the file is not a certificate with its private key (`CERTIFICATE_FILE_INVALID`), it expired (`CERTIFICATE_EXPIRED`), it names no RUC or cédula (`CERTIFICATE_RUC_UNKNOWN`) or it belongs to another RUC (`CERTIFICATE_RUC_MISMATCH`).',
     },
   },
 } as const;

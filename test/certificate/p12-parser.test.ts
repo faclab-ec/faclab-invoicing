@@ -105,6 +105,57 @@ describe('P12ParserAdapter tax ids', () => {
   });
 });
 
+/** What an upload that can't be read answers: a case a person can act on, never node-forge's text */
+describe('P12ParserAdapter refusals (QA FQA-H-11)', () => {
+  const parse =
+    (file: Buffer, password = PASSWORD) =>
+    () =>
+      new P12ParserAdapter().parse(file, password);
+  const passwordInvalid = { statusCode: 422, code: 'CERTIFICATE_PASSWORD_INVALID' };
+  const fileInvalid = { statusCode: 422, code: 'CERTIFICATE_FILE_INVALID' };
+
+  it('tells a wrong password apart, with and without a MAC', () => {
+    const withMac = p12([]);
+    const withoutMac = Buffer.from(
+      forge.asn1.toDer(p12Asn1([], [], 2048, false)).getBytes(),
+      'binary',
+    );
+
+    expect(parse(withMac, 'otra-clave')).toThrow(expect.objectContaining(passwordInvalid));
+    expect(parse(withoutMac, 'otra-clave')).toThrow(expect.objectContaining(passwordInvalid));
+  });
+
+  it('refuses a file that is not a certificate with its own code', () => {
+    const pdf = Buffer.from('%PDF-1.7\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n');
+    const random = Buffer.from(forge.random.getBytesSync(512), 'binary');
+    const cut = p12([]).subarray(0, 300);
+    const cert = forge.pki.createCertificate();
+    cert.publicKey = keys.publicKey;
+    cert.setSubject([{ shortName: 'CN', value: 'JUAN PEREZ' }]);
+    cert.setIssuer([{ shortName: 'CN', value: 'AUTORIDAD DE CERTIFICACION' }]);
+    cert.sign(keys.privateKey, forge.md.sha256.create());
+    const certificateWithoutKey = Buffer.from(
+      forge.asn1
+        .toDer(forge.pkcs12.toPkcs12Asn1(null, [cert], PASSWORD, { algorithm: '3des' }))
+        .getBytes(),
+      'binary',
+    );
+
+    for (const file of [pdf, random, cut, Buffer.alloc(0), certificateWithoutKey]) {
+      let refusal: unknown;
+      try {
+        parse(file)();
+      } catch (error) {
+        refusal = error;
+      }
+      expect(refusal).toMatchObject(fileInvalid);
+      expect((refusal as Error).message).toBe(
+        'The file is not a valid .p12 certificate with its private key',
+      );
+    }
+  });
+});
+
 describe('parseP12 iteration limits (S9.3)', () => {
   it('refuses a MAC that asks for more iterations than a key may take, without running them', () => {
     const pfx = p12Asn1([]);

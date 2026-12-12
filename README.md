@@ -232,7 +232,9 @@ Each certificate belongs to a company and keeps its `.p12` file and its password
 
 - The company's fiscal profile must exist (`ISSUER_NOT_CONFIGURED`, 409): the certificate is checked against its RUC.
 - The RUCs and cédulas the certificate names are read from its subject (`serialNumber`, `UID`, `organizationIdentifier`) and from the CA's private extensions (`1.3.6.1.4.1.*`, where the BCE, Security Data and others write them): `taxIds`. One must be the issuer's RUC, or its cédula when the RUC is the cédula plus `001` (a natural person). Otherwise `CERTIFICATE_RUC_MISMATCH` (422); without any, `CERTIFICATE_RUC_UNKNOWN` (422).
-- Expired certificates are rejected; the expiry date (`validTo`) is kept and readiness warns 30 days before.
+- Expired certificates are rejected (`CERTIFICATE_EXPIRED`, 422); the expiry date (`validTo`) is kept and readiness warns 30 days before.
+- A wrong password is `CERTIFICATE_PASSWORD_INVALID` (422) and a file that isn't a `.p12` with its private key `CERTIFICATE_FILE_INVALID` (422), never node-forge's text. Before reading it: no file `CERTIFICATE_FILE_REQUIRED`, another extension `CERTIFICATE_FILE_TYPE_INVALID` (`.p12` in any case), over 64 KB `CERTIFICATE_FILE_TOO_LARGE` (400).
+- When the company has no certificate in force (none selected, or the selected one is gone or expired), the uploaded one is selected in the same transaction and the answer says `selected: true`. Replacing one that still works is chosen in the profile.
 
 Selecting a certificate in the profile checks the same: it must be one of the company's certificates and name its RUC. The selected one can't be deleted (`CERTIFICATE_IN_USE`, 409).
 
@@ -296,7 +298,7 @@ Every response carries `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Rese
 | `PUT` | `/api/company-config` | Create or update the company's fiscal profile (`branchCode`, `salePointCode`, `branchAddress` and `invoiceSequence` are ignored). `environment: 2` is refused (`USE_GO_LIVE`): production is entered with `go-live` |
 | `POST` | `/api/company-config/go-live` | Move the company from the SRI's test environment to production (S8.5): `{ "confirmRuc", "acknowledge": true }`, a ready issuer and an authorized test invoice; forgets the test invoices, gives their numbers back to the counters (when they are the last ones) and records it in `issuer_audit`. Only where `NODE_ENV=production` |
 | `POST` | `/api/invoicing/test-invoice` | Issue the onboarding's test invoice (S8.5): 1 cent to the final consumer through the whole pipeline against the SRI's test environment; its result isn't published to faclab-core. Body `{ establishment?, emissionPoint? }` (default `001`/`001`). Answers the one in progress or authorized instead of a second |
-| `GET` | `/api/invoicing/test-invoice` | Its status (`NONE`, `PROCESSING`, `AUTHORIZED`, `REJECTED`), number and the SRI's reason |
+| `GET` | `/api/invoicing/test-invoice` | Its status (`NONE`, `PROCESSING`, `AUTHORIZED`, `REJECTED`), number and the SRI's reason; while processing, why the last attempt failed (`issueCode`), `attempts` and `nextAttemptAt` |
 | `GET` | `/api/company-config` | Get the company's fiscal profile, with its `email` and `hasLogo` |
 | `PUT` | `/api/company-config/logo` | Upload the logo of its RIDEs (`multipart/form-data`, field `file`: PNG or JPEG, 300 KB, 2000 × 2000 px) |
 | `GET` | `/api/company-config/logo` | The logo as uploaded; 404 without one |
@@ -352,8 +354,12 @@ All endpoints return a consistent JSON envelope.
 | Code | HTTP status | When |
 |------|-------------|------|
 | `NOT_FOUND` | 404 | Resource does not exist |
-| `BAD_REQUEST` | 400 | Invalid input (missing file, wrong extension, etc.) |
-| `VALIDATION_ERROR` | 422 | Request body fails schema validation, unreadable or expired certificate, unknown `signingCertId` |
+| `BAD_REQUEST` | 400 | Invalid input (a logo without its file, etc.) |
+| `CERTIFICATE_FILE_REQUIRED` / `CERTIFICATE_FILE_TYPE_INVALID` / `CERTIFICATE_FILE_TOO_LARGE` | 400 | Uploading a certificate without a file, with another extension than `.p12` or over 64 KB |
+| `VALIDATION_ERROR` | 422 | Request body fails schema validation, unknown `signingCertId` |
+| `CERTIFICATE_PASSWORD_INVALID` | 422 | The password doesn't open the uploaded `.p12` |
+| `CERTIFICATE_FILE_INVALID` | 422 | The uploaded file isn't a `.p12` with its certificate and private key |
+| `CERTIFICATE_EXPIRED` | 422 | Uploading an expired certificate |
 | `CERTIFICATE_RUC_MISMATCH` | 422 | The certificate names another RUC (upload or selection) |
 | `CERTIFICATE_RUC_UNKNOWN` | 422 | The certificate names no RUC nor cédula |
 | `ISSUER_NOT_CONFIGURED` | 409 | Uploading a certificate or a logo before saving the fiscal profile |

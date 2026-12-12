@@ -1,11 +1,6 @@
 import { IssuerChangeListener } from '#/modules/company-config/domain/readiness';
 import { CompanyConfigRepository } from '#/modules/company-config/domain/repository';
-import {
-  ConflictError,
-  NotFoundError,
-  UnprocessableError,
-  ValidationError,
-} from '#/shared/errors/app-error';
+import { ConflictError, NotFoundError, UnprocessableError } from '#/shared/errors/app-error';
 
 import { Certificate, taxIdsMatch } from '../domain/certificate';
 import { P12ParserPort, SecretCipherPort } from '../domain/ports';
@@ -15,6 +10,28 @@ export interface UploadCertificateInput {
   fileBuffer: Buffer;
   fileName: string;
   password: string;
+}
+
+export interface UploadedCertificate {
+  certificate: Certificate;
+  // Whether the issuer signs with it from now on: it had none in force (QA FQA-H-12)
+  selected: boolean;
+}
+
+/** The password doesn't open the .p12 (the one the certification authority gave with the file) */
+export function certificatePasswordInvalid(): UnprocessableError {
+  return new UnprocessableError(
+    'CERTIFICATE_PASSWORD_INVALID',
+    "The password doesn't open the certificate",
+  );
+}
+
+/** The file isn't a PKCS#12 certificate with its private key, or it is damaged */
+export function certificateFileInvalid(): UnprocessableError {
+  return new UnprocessableError(
+    'CERTIFICATE_FILE_INVALID',
+    'The file is not a valid .p12 certificate with its private key',
+  );
 }
 
 /** The certificate names no RUC or cédula: it can't be checked against the issuer */
@@ -40,9 +57,10 @@ export class UploadCertificateCommand {
     private readonly companyConfigRepository: CompanyConfigRepository,
     private readonly cipher: SecretCipherPort,
     private readonly issuerListener: IssuerChangeListener,
+    private readonly now: () => Date = () => new Date(),
   ) {}
 
-  async execute(tenantId: string, input: UploadCertificateInput): Promise<Certificate> {
+  async execute(tenantId: string, input: UploadCertificateInput): Promise<UploadedCertificate> {
     // The certificate is checked against the issuer's RUC: the profile comes first
     const config = await this.companyConfigRepository.find(tenantId);
     if (!config) {
@@ -54,8 +72,12 @@ export class UploadCertificateCommand {
 
     // Also checks the password: a wrong one can't open the file
     const metadata = this.p12Parser.parse(input.fileBuffer, input.password);
-    if (metadata.validTo.getTime() <= Date.now()) {
-      throw new ValidationError(`The certificate expired on ${metadata.validTo.toISOString()}`);
+    const now = this.now();
+    if (metadata.validTo.getTime() <= now.getTime()) {
+      throw new UnprocessableError(
+        'CERTIFICATE_EXPIRED',
+        `The certificate expired on ${metadata.validTo.toISOString()}`,
+      );
     }
     if (metadata.taxIds.length === 0) throw certificateRucUnknown();
     if (!taxIdsMatch(metadata.taxIds, config.taxId)) {
@@ -76,9 +98,19 @@ export class UploadCertificateCommand {
       passwordCiphertext: this.cipher.encrypt(input.password),
     });
 
-    await this.certificateRepository.save(certificate);
+    // A company without a certificate in force signs with this one right away; replacing one that
+    // still works stays a choice made in the fiscal profile
+    const current = config.signingCertId
+      ? await this.certificateRepository.findById(tenantId, config.signingCertId)
+      : null;
+    let selected = false;
+    if (!current || current.isExpired(now)) {
+      selected = await this.certificateRepository.saveAndSelect(certificate, config.signingCertId);
+    } else {
+      await this.certificateRepository.save(certificate);
+    }
     this.issuerListener.issuerChanged(tenantId);
-    return certificate;
+    return { certificate, selected };
   }
 }
 

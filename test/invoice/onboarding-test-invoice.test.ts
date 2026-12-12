@@ -144,7 +144,13 @@ describe('the test invoice of the onboarding (S8.5)', () => {
     it('requests it and reads how it goes', async () => {
       const { app, processor, invoices } = await server();
       const none = await app.inject({ method: 'GET', url: '/api/invoicing/test-invoice' });
-      expect(none.json().data).toMatchObject({ status: 'NONE', id: null });
+      expect(none.json().data).toMatchObject({
+        status: 'NONE',
+        id: null,
+        issueCode: null,
+        attempts: 0,
+        nextAttemptAt: null,
+      });
 
       const created = await app.inject({ method: 'POST', url: '/api/invoicing/test-invoice' });
       expect(created.statusCode).toBe(200);
@@ -159,6 +165,27 @@ describe('the test invoice of the onboarding (S8.5)', () => {
         status: 'AUTHORIZED',
         number: '001-001-000000001',
         id,
+      });
+      await app.close();
+    });
+
+    it('says why an attempt failed and when it is tried again', async () => {
+      const { app, invoices } = await server();
+      await app.inject({ method: 'POST', url: '/api/invoicing/test-invoice' });
+      const {
+        items: [invoice],
+      } = await invoices.findPage(TENANT_A, {}, { limit: 10, offset: 0 });
+      const at = new Date('2026-12-11T17:00:00Z');
+      invoice.recordIssue({ code: 'SRI_UNAVAILABLE', message: 'connect ETIMEDOUT', at });
+      await invoices.updateInvoice(invoice);
+
+      const response = await app.inject({ method: 'GET', url: '/api/invoicing/test-invoice' });
+
+      expect(response.json().data).toMatchObject({
+        status: 'PROCESSING',
+        issueCode: 'SRI_UNAVAILABLE',
+        attempts: 1,
+        nextAttemptAt: '2026-12-11T17:01:00.000Z',
       });
       await app.close();
     });
