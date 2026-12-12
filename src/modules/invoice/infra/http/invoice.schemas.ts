@@ -9,7 +9,7 @@ import {
 import { InvoiceStatus } from '../../domain/invoice';
 import { INVALID_ISSUE_CODES } from '../../domain/issue';
 
-const ISSUE_CODES = [
+export const ISSUE_CODES = [
   ...READINESS_ERROR_CODES,
   ...INVALID_ISSUE_CODES,
   'SRI_UNAVAILABLE',

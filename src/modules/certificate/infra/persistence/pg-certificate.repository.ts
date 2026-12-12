@@ -1,5 +1,7 @@
-import { Pool } from 'pg';
+import { Pool, PoolClient } from 'pg';
 import { validate as isUuid } from 'uuid';
+
+import { withTransaction } from '#/shared/infra/database';
 
 import { Certificate } from '../../domain/certificate';
 import {
@@ -34,41 +36,21 @@ export class PgCertificateRepository implements CertificateRepository, SigningCe
   }
 
   async save(certificate: Certificate): Promise<Certificate> {
-    const row = toCertificateRow(certificate);
-    // The company of a certificate never changes: an update only applies within it
-    await this.pool.query(
-      `INSERT INTO certificates (
-         id, tenant_id, serial_number, subject, issuer, tax_ids, valid_from, valid_to, file_name,
-         p12_ciphertext, password_ciphertext, uploaded_at
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-       ON CONFLICT (id) DO UPDATE SET
-         serial_number = EXCLUDED.serial_number,
-         subject = EXCLUDED.subject,
-         issuer = EXCLUDED.issuer,
-         tax_ids = EXCLUDED.tax_ids,
-         valid_from = EXCLUDED.valid_from,
-         valid_to = EXCLUDED.valid_to,
-         file_name = EXCLUDED.file_name,
-         p12_ciphertext = EXCLUDED.p12_ciphertext,
-         password_ciphertext = EXCLUDED.password_ciphertext,
-         uploaded_at = EXCLUDED.uploaded_at
-       WHERE certificates.tenant_id = EXCLUDED.tenant_id`,
-      [
-        row.id,
-        row.tenant_id,
-        row.serial_number,
-        row.subject,
-        row.issuer,
-        row.tax_ids,
-        row.valid_from,
-        row.valid_to,
-        row.file_name,
-        row.p12_ciphertext,
-        row.password_ciphertext,
-        row.uploaded_at,
-      ],
-    );
+    await upsertCertificate(this.pool, certificate);
     return certificate;
+  }
+
+  async saveAndSelect(certificate: Certificate, previousId: string | null): Promise<boolean> {
+    return withTransaction(this.pool, async (client) => {
+      // The certificate first: the issuer's foreign key points at it
+      await upsertCertificate(client, certificate);
+      const result = await client.query(
+        `UPDATE issuers SET signing_cert_id = $2, updated_at = now()
+         WHERE tenant_id = $1 AND signing_cert_id IS NOT DISTINCT FROM $3`,
+        [certificate.tenantId, certificate.id, previousId],
+      );
+      return result.rowCount === 1;
+    });
   }
 
   async findById(tenantId: string, id: string): Promise<Certificate | null> {
@@ -96,4 +78,41 @@ export class PgCertificateRepository implements CertificateRepository, SigningCe
       id,
     ]);
   }
+}
+
+async function upsertCertificate(db: Pool | PoolClient, certificate: Certificate): Promise<void> {
+  const row = toCertificateRow(certificate);
+  // The company of a certificate never changes: an update only applies within it
+  await db.query(
+    `INSERT INTO certificates (
+       id, tenant_id, serial_number, subject, issuer, tax_ids, valid_from, valid_to, file_name,
+       p12_ciphertext, password_ciphertext, uploaded_at
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+     ON CONFLICT (id) DO UPDATE SET
+       serial_number = EXCLUDED.serial_number,
+       subject = EXCLUDED.subject,
+       issuer = EXCLUDED.issuer,
+       tax_ids = EXCLUDED.tax_ids,
+       valid_from = EXCLUDED.valid_from,
+       valid_to = EXCLUDED.valid_to,
+       file_name = EXCLUDED.file_name,
+       p12_ciphertext = EXCLUDED.p12_ciphertext,
+       password_ciphertext = EXCLUDED.password_ciphertext,
+       uploaded_at = EXCLUDED.uploaded_at
+     WHERE certificates.tenant_id = EXCLUDED.tenant_id`,
+    [
+      row.id,
+      row.tenant_id,
+      row.serial_number,
+      row.subject,
+      row.issuer,
+      row.tax_ids,
+      row.valid_from,
+      row.valid_to,
+      row.file_name,
+      row.p12_ciphertext,
+      row.password_ciphertext,
+      row.uploaded_at,
+    ],
+  );
 }

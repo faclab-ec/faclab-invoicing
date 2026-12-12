@@ -10,6 +10,7 @@ import {
   TestInvoiceInput,
 } from '../../app/commands/onboarding-test-invoice';
 import { Invoice, InvoiceStatus } from '../../domain/invoice';
+import { ISSUE_CODES } from './invoice.schemas';
 
 export interface OnboardingHandlers {
   submitTestInvoice: SubmitTestInvoiceCommand;
@@ -32,6 +33,22 @@ const testInvoiceObject = {
       type: ['string', 'null'],
       description: 'Why it was rejected, or what holds it back.',
     },
+    issueCode: {
+      type: ['string', 'null'],
+      enum: [...ISSUE_CODES, null],
+      description:
+        "While `PROCESSING`: why the last attempt could not move it forward (the same codes as an invoice's `issue`), or null.",
+    },
+    attempts: {
+      type: 'integer',
+      description: 'Failed attempts of its current step.',
+    },
+    nextAttemptAt: {
+      type: ['string', 'null'],
+      format: 'date-time',
+      description:
+        'When the worker tries again. Null if it waits for the issuer to be fixed, reached the automatic limit or is done.',
+    },
   },
 } as const;
 
@@ -45,7 +62,16 @@ const testInvoiceSchema = {
 
 export function toTestInvoiceResponse(invoice: Invoice | null) {
   if (!invoice) {
-    return { status: 'NONE', id: null, number: null, authorizedAt: null, reason: null };
+    return {
+      status: 'NONE',
+      id: null,
+      number: null,
+      authorizedAt: null,
+      reason: null,
+      issueCode: null,
+      attempts: 0,
+      nextAttemptAt: null,
+    };
   }
   const last = invoice.statusHistory[invoice.statusHistory.length - 1];
   const status =
@@ -63,6 +89,10 @@ export function toTestInvoiceResponse(invoice: Invoice | null) {
       status === 'REJECTED'
         ? (last?.description ?? invoice.issue?.message ?? null)
         : (invoice.issue?.message ?? null),
+    // A test invoice that keeps failing says so, and when it is tried again (QA FQA-H-17)
+    issueCode: invoice.issue?.code ?? null,
+    attempts: invoice.attempts,
+    nextAttemptAt: invoice.nextAttemptAt?.toISOString() ?? null,
   };
 }
 

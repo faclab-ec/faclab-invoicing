@@ -23,9 +23,9 @@ import {
 const YEAR = 365 * 24 * 60 * 60 * 1000;
 const cipher = new AesGcmSecretCipher(Buffer.alloc(32, 7).toString('base64'));
 
-function setup(taxIds: string[]) {
+function setup(taxIds: string[], validTo = new Date(Date.now() + YEAR)) {
   const configs = new InMemoryCompanyConfigRepository();
-  const certificates = new InMemoryCertificateRepository();
+  const certificates = new InMemoryCertificateRepository(configs);
   const listener = { issuerChanged: vi.fn() };
   const parser: P12ParserPort = {
     parse: vi.fn(() => ({
@@ -34,7 +34,7 @@ function setup(taxIds: string[]) {
       issuer: 'CN=CA',
       taxIds,
       validFrom: new Date('2026-01-01T00:00:00Z'),
-      validTo: new Date(Date.now() + YEAR),
+      validTo,
     })),
   };
   const upload = new UploadCertificateCommand(parser, certificates, configs, cipher, listener);
@@ -47,7 +47,7 @@ describe('UploadCertificateCommand', () => {
     const { configs, certificates, listener, upload, input } = setup([RUC_A]);
     await configs.save(makeConfig({ signingCertId: null }));
 
-    const certificate = await upload.execute(TENANT_A, input);
+    const { certificate } = await upload.execute(TENANT_A, input);
 
     expect(certificate.tenantId).toBe(TENANT_A);
     expect(certificate.taxIds).toEqual([RUC_A]);
@@ -55,12 +55,66 @@ describe('UploadCertificateCommand', () => {
     expect(listener.issuerChanged).toHaveBeenCalledWith(TENANT_A);
   });
 
+  it('signs with it right away when the company has no certificate selected', async () => {
+    const { configs, upload, input } = setup([RUC_A]);
+    await configs.save(makeConfig({ signingCertId: null }));
+
+    const { certificate, selected } = await upload.execute(TENANT_A, input);
+
+    expect(selected).toBe(true);
+    expect((await configs.find(TENANT_A))?.signingCertId).toBe(certificate.id);
+  });
+
+  it('replaces a selected certificate that expired', async () => {
+    const { configs, certificates, upload, input } = setup([RUC_A]);
+    await certificates.save(makeCertificate({ id: 'old', validTo: new Date(Date.now() - 1000) }));
+    await configs.save(makeConfig({ signingCertId: 'old' }));
+
+    const { certificate, selected } = await upload.execute(TENANT_A, input);
+
+    expect(selected).toBe(true);
+    expect((await configs.find(TENANT_A))?.signingCertId).toBe(certificate.id);
+  });
+
+  it('replaces a selection whose certificate no longer exists', async () => {
+    const { configs, upload, input } = setup([RUC_A]);
+    await configs.save(makeConfig({ signingCertId: 'gone' }));
+
+    const { certificate, selected } = await upload.execute(TENANT_A, input);
+
+    expect(selected).toBe(true);
+    expect((await configs.find(TENANT_A))?.signingCertId).toBe(certificate.id);
+  });
+
+  it('keeps signing with a selected certificate in force: replacing it is chosen in the profile', async () => {
+    const { configs, certificates, upload, input } = setup([RUC_A]);
+    await certificates.save(makeCertificate({ id: 'current' }));
+    await configs.save(makeConfig({ signingCertId: 'current' }));
+
+    const { certificate, selected } = await upload.execute(TENANT_A, input);
+
+    expect(selected).toBe(false);
+    expect((await configs.find(TENANT_A))?.signingCertId).toBe('current');
+    expect(await certificates.findById(TENANT_A, certificate.id)).not.toBeNull();
+  });
+
+  it('refuses an expired certificate with its own code', async () => {
+    const { configs, certificates, upload, input } = setup([RUC_A], new Date(Date.now() - 1000));
+    await configs.save(makeConfig({ signingCertId: null }));
+
+    await expect(upload.execute(TENANT_A, input)).rejects.toMatchObject({
+      statusCode: 422,
+      code: 'CERTIFICATE_EXPIRED',
+    });
+    expect(certificates.certificates.size).toBe(0);
+  });
+
   it("accepts a natural person's certificate that only names the cédula", async () => {
     const { configs, upload, input } = setup(['1710034065']);
     await configs.save(makeConfig({ taxId: '1710034065001', signingCertId: null }));
 
     await expect(upload.execute(TENANT_A, input)).resolves.toMatchObject({
-      taxIds: ['1710034065'],
+      certificate: { taxIds: ['1710034065'] },
     });
   });
 

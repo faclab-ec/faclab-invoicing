@@ -15,9 +15,16 @@ export class NotFoundError extends AppError {
   readonly code = 'NOT_FOUND';
 }
 
+/** A request this service can't take; `code` names the case when the client must tell it apart */
 export class BadRequestError extends AppError {
   readonly statusCode = 400;
-  readonly code = 'BAD_REQUEST';
+
+  constructor(
+    message: string,
+    readonly code: string = 'BAD_REQUEST',
+  ) {
+    super(message);
+  }
 }
 
 export class ValidationError extends AppError {

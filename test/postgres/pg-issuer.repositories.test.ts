@@ -233,6 +233,21 @@ describePostgres('PgCertificateRepository', () => {
     await expect(certificates().delete(TENANT_A, certificate.id)).rejects.toThrow(/foreign key/);
   });
 
+  it('saves a certificate and selects it only while the issuer still has the expected one', async () => {
+    const configs = new PgCompanyConfigRepository(pool());
+    const first = makeCertificate({ id: randomUUID() });
+    await configs.save(makeConfig({ signingCertId: null }));
+
+    expect(await certificates().saveAndSelect(first, null)).toBe(true);
+    expect((await configs.find(TENANT_A))?.signingCertId).toBe(first.id);
+
+    // The profile chose another one meanwhile: the new certificate is kept, not selected
+    const second = makeCertificate({ id: randomUUID() });
+    expect(await certificates().saveAndSelect(second, null)).toBe(false);
+    expect((await configs.find(TENANT_A))?.signingCertId).toBe(first.id);
+    expect(await certificates().findById(TENANT_A, second.id)).toEqual(second);
+  });
+
   it("can't select another company's certificate", async () => {
     const ofA = makeCertificate({ id: randomUUID() });
     await certificates().save(ofA);
@@ -263,7 +278,7 @@ describePostgres('PgCertificateRepository', () => {
       issuerChanged: vi.fn(),
     });
 
-    const uploaded = await upload.execute(TENANT_A, {
+    const { certificate: uploaded, selected } = await upload.execute(TENANT_A, {
       fileBuffer: p12,
       fileName: 'acme.p12',
       password: 'clave',
@@ -277,6 +292,10 @@ describePostgres('PgCertificateRepository', () => {
     expect(rows[0].p12_ciphertext).toMatch(/^v1:/);
     expect(rows[0].password_ciphertext).toMatch(/^v1:/);
     expect(rows[0].password_ciphertext).not.toContain('clave');
+
+    // The company had none: it signs with this one from now on
+    expect(selected).toBe(true);
+    expect((await configs.find(TENANT_A))?.signingCertId).toBe(uploaded.id);
 
     const stored = (await certificates().findById(TENANT_A, uploaded.id))!;
     const key = await new CertificateKeyLoader(cipher).load(stored);

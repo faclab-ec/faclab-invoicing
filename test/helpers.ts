@@ -643,6 +643,26 @@ export class InMemoryCompanyConfigRepository implements CompanyConfigRepository 
   }
 }
 
+function withSigningCert(config: CompanyConfig, signingCertId: string): CompanyConfig {
+  return new CompanyConfig(
+    config.tenantId,
+    config.taxId,
+    config.name,
+    config.tradeName,
+    config.mainAddress,
+    config.specialTaxpayerResolution,
+    config.withholdingAgentResolution,
+    config.rimpeRegime,
+    config.accountingRequired,
+    config.environment,
+    config.emissionType,
+    signingCertId,
+    new Date(),
+    config.email,
+    config.logo,
+  );
+}
+
 function withLogo(config: CompanyConfig, logo: IssuerLogo | null): CompanyConfig {
   return new CompanyConfig(
     config.tenantId,
@@ -663,13 +683,26 @@ function withLogo(config: CompanyConfig, logo: IssuerLogo | null): CompanyConfig
   );
 }
 
-/** Same contract as PgCertificateRepository: another company's certificate is not found */
+/**
+ * Same contract as PgCertificateRepository: another company's certificate is not found. With
+ * `configs`, saveAndSelect selects in those profiles like the Pg one does in `issuers`
+ */
 export class InMemoryCertificateRepository implements CertificateRepository {
   readonly certificates = new Map<string, Certificate>();
+
+  constructor(private readonly configs?: InMemoryCompanyConfigRepository) {}
 
   async save(certificate: Certificate): Promise<Certificate> {
     this.certificates.set(certificate.id, certificate);
     return certificate;
+  }
+
+  async saveAndSelect(certificate: Certificate, previousId: string | null): Promise<boolean> {
+    await this.save(certificate);
+    const config = this.configs?.configs.get(certificate.tenantId);
+    if (!config || config.signingCertId !== previousId) return false;
+    this.configs!.configs.set(certificate.tenantId, withSigningCert(config, certificate.id));
+    return true;
   }
 
   async findById(tenantId: string, id: string): Promise<Certificate | null> {
@@ -992,15 +1025,24 @@ export function readinessStub(issuer: IssuerState | Record<string, IssuerState>)
   } as unknown as IssuerReadinessService;
 }
 
-/** A multipart/form-data body with one file in the field `file`, for `app.inject` */
+/**
+ * A multipart/form-data body with one file in the field `file`, for `app.inject`; `fields` go
+ * before it (a certificate's `password`)
+ */
 export function multipartFile(
   bytes: Buffer,
   filename = 'logo.png',
   contentType = 'image/png',
+  fields: Record<string, string> = {},
 ): { payload: Buffer; headers: Record<string, string> } {
   const boundary = '----faclab-test';
+  const fieldParts = Object.entries(fields).map(
+    ([name, value]) =>
+      `--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`,
+  );
   return {
     payload: Buffer.concat([
+      Buffer.from(fieldParts.join('')),
       Buffer.from(
         `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${filename}"\r\n` +
           `Content-Type: ${contentType}\r\n\r\n`,

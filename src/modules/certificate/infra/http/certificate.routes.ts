@@ -1,11 +1,6 @@
 import { FastifyInstance } from 'fastify';
 
-import {
-  AppError,
-  BadRequestError,
-  NotFoundError,
-  ValidationError,
-} from '#/shared/errors/app-error';
+import { BadRequestError, NotFoundError } from '#/shared/errors/app-error';
 import { Authorize, tenantOf } from '#/shared/infra/http/auth';
 import { logger } from '#/shared/logger';
 
@@ -49,15 +44,17 @@ export function registerCertificateRoutes(
     async (request, reply) => {
       const data = await request.file({ limits: { fileSize: MAX_CERTIFICATE_BYTES } });
       if (!data) {
-        throw new BadRequestError('No file uploaded');
+        throw new BadRequestError('No file uploaded', 'CERTIFICATE_FILE_REQUIRED');
       }
 
-      if (!data.filename.endsWith('.p12')) {
-        throw new BadRequestError('Only .p12 files are accepted');
+      // FIRMA.P12 too: Windows shows extensions in capitals
+      if (!data.filename.toLowerCase().endsWith('.p12')) {
+        throw new BadRequestError('Only .p12 files are accepted', 'CERTIFICATE_FILE_TYPE_INVALID');
       }
 
       const tooLarge = new BadRequestError(
         `The certificate file is larger than ${MAX_CERTIFICATE_BYTES / 1024} KB`,
+        'CERTIFICATE_FILE_TOO_LARGE',
       );
       const chunks: Buffer[] = [];
       try {
@@ -76,23 +73,20 @@ export function registerCertificateRoutes(
       const password =
         passwordField && 'value' in passwordField ? (passwordField.value as string) : '';
 
-      try {
-        const certificate = await commands.upload.execute(tenantOf(request), {
-          fileBuffer,
-          fileName: data.filename,
-          password,
-        });
+      // Every refusal has its own code (wrong password, not a certificate, another RUC...); what
+      // else fails is the service's
+      const { certificate, selected } = await commands.upload.execute(tenantOf(request), {
+        fileBuffer,
+        fileName: data.filename,
+        password,
+      });
 
-        logger.info({ certificateId: certificate.id }, 'Certificate uploaded');
-        reply.code(201);
-        return reply.success(toResponse(certificate));
-      } catch (error) {
-        // Profile missing, another RUC...: their own code
-        if (error instanceof AppError) throw error;
-        logger.error({ error }, 'Failed to upload certificate');
-        const message = error instanceof Error ? error.message : 'Unknown error';
-        throw new ValidationError(message);
-      }
+      logger.info(
+        { 'event.name': 'certificate.uploaded', certificateId: certificate.id, selected },
+        'Certificate uploaded',
+      );
+      reply.code(201);
+      return reply.success({ ...toResponse(certificate), selected });
     },
   );
 
