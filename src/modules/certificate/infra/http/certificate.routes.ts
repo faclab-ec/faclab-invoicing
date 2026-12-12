@@ -81,7 +81,10 @@ export function registerCertificateRoutes(
         password,
       });
 
-      logger.info({ certificateId: certificate.id, selected }, 'Certificate uploaded');
+      logger.info(
+        { 'event.name': 'certificate.uploaded', certificateId: certificate.id, selected },
+        'Certificate uploaded',
+      );
       reply.code(201);
       return reply.success({ ...toResponse(certificate), selected });
     },

@@ -20,7 +20,10 @@ export class P12ParserAdapter implements P12ParserPort {
       ({ certificate } = parseP12(buffer, password));
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
-      logger.info({ reason }, 'Uploaded certificate could not be read');
+      logger.info(
+        { 'event.name': 'certificate.upload.unreadable', reason },
+        'Uploaded certificate could not be read',
+      );
       throw WRONG_PASSWORD.test(reason) ? certificatePasswordInvalid() : certificateFileInvalid();
     }
 
